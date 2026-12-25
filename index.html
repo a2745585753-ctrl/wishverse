@@ -1,0 +1,1748 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="dark" />
+    <link rel="icon" href="data:," />
+    <title>星愿之树 · WISHVERSE</title>
+    <script src="assets/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/hands.js" defer></script>
+    <style>
+      * { box-sizing: border-box; }
+      html, body { margin: 0; padding: 0; height: 100%; }
+      body {
+        font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
+        color: #f3ead6; background: #000; overflow: hidden;
+      }
+      .stage { position: fixed; inset: 0; background: #000; overflow: hidden; }
+      #scene { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: pointer; }
+
+      /* 树上方小号 Merry Christmas */
+      .merry {
+        position: absolute; left: 50%; top: 12%; transform: translate(-50%, -100%);
+        z-index: 3; pointer-events: none; text-align: center; white-space: nowrap;
+        font-family: Georgia, "Times New Roman", "Songti SC", serif;
+        font-style: italic; font-weight: 500;
+        font-size: clamp(17px, 2.3vw, 27px); line-height: 1.32;
+        letter-spacing: 0.22em; text-indent: 0.22em;
+        color: rgba(250, 240, 218, 0.94);
+        text-shadow: 0 0 16px rgba(232, 178, 84, 0.38), 0 1px 18px rgba(0,0,0,0.9);
+        opacity: 0; transition: opacity 1.8s ease;
+      }
+      .merry.on { opacity: 1; }
+
+      /* 界面隐形：静置数秒自动淡出，只留树与雪 */
+      .controls, .cam-wrap, .hint { transition: opacity 0.55s ease, visibility 0s; }
+      body.ui-idle .controls, body.ui-idle .hint { opacity: 0.10; }
+      body.ui-idle .cam-wrap { opacity: 0.22; }
+      body.ui-idle .controls:hover, body.ui-idle .cam-wrap:hover,
+      .controls:focus-within, .cam-wrap:focus-within { opacity: 1; }
+
+      /* 手势识别中：其他 UI 全部平滑隐藏，画面只剩粒子、雪与背景；
+         只保留摄像头小窗（看手+五指指示+倒数进度点，略降不透明度
+         但保持看得清）和语音红点。隐藏的控件不拦截点击，连点扩散
+         不受影响；visibility 延迟切换让淡出播完再彻底移出。 */
+      body.ui-gesture .controls, body.ui-gesture .hint {
+        opacity: 0; visibility: hidden; pointer-events: none;
+        transition: opacity 0.55s ease, visibility 0s linear 0.55s;
+      }
+      body.ui-gesture .merry { opacity: 0; transition: opacity 0.55s ease; }
+      body.ui-gesture .cam-wrap { opacity: 0.88; }
+
+      .controls {
+        position: absolute; left: 16px; z-index: 5;
+        bottom: calc(16px + max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)));
+        display: flex; gap: 8px; align-items: center;
+        max-width: calc(100vw - 204px);
+      }
+      .controls form { display: flex; gap: 8px; align-items: center; min-width: 0; }
+      .controls input {
+        width: min(230px, 36vw); min-width: 0; font: inherit; font-size: 13.5px;
+        padding: 9px 15px; border-radius: 999px; color: #f3ead6;
+        background: rgba(12, 11, 9, 0.42); border: 1px solid rgba(232, 196, 120, 0.20);
+        backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); outline: none;
+      }
+      .controls input::placeholder { color: rgba(243, 234, 214, 0.40); }
+      .controls input:focus { border-color: rgba(232, 196, 120, 0.65); }
+      .controls button {
+        appearance: none; font: inherit; font-size: 13px; font-weight: 600; white-space: nowrap;
+        min-height: 2.5rem; padding: 8px 16px; border-radius: 999px; cursor: pointer;
+        color: #f0dcb0; background: rgba(12, 11, 9, 0.42);
+        border: 1px solid rgba(232, 196, 120, 0.20);
+        backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+      }
+      .controls button:hover { border-color: rgba(232, 196, 120, 0.6); }
+      .controls button:active { transform: scale(0.96); }
+      .controls button.primary { background: rgba(196, 148, 58, 0.88); border-color: transparent; color: #211503; }
+      .controls button.listening { background: rgba(176, 42, 36, 0.9); color: #fff; border-color: transparent; }
+      .controls button:focus-visible, .cam-box button:focus-visible { outline: 2px solid #e8c478; outline-offset: 2px; }
+
+      .hint {
+        position: absolute; left: 18px; z-index: 4; pointer-events: none;
+        bottom: calc(70px + max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)));
+        font-size: 11px; letter-spacing: 0.10em; line-height: 1.7; max-width: min(560px, calc(100vw - 190px));
+        color: rgba(243, 234, 214, 0.46);
+        text-shadow: 0 1px 8px rgba(0,0,0,0.95);
+      }
+
+      /* 右下角摄像头毛玻璃小窗 */
+      .cam-wrap {
+        position: absolute; right: 16px; z-index: 6; width: 148px;
+        bottom: calc(16px + max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)));
+        text-align: right;
+      }
+      .cam-status {
+        margin: 0 3px 6px; font-size: 11px; letter-spacing: 0.10em;
+        color: rgba(243, 234, 214, 0.66); text-shadow: 0 1px 8px rgba(0,0,0,0.95);
+        min-height: 1.3em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      }
+      .cam-box {
+        position: relative; width: 100%; aspect-ratio: 4 / 3; border-radius: 14px; overflow: hidden;
+        border: 1px solid rgba(232, 196, 120, 0.30);
+        background: rgba(14, 13, 11, 0.45);
+        backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+        box-shadow: 0 12px 36px rgba(0,0,0,0.7), inset 0 1px 0 rgba(255,240,210,0.08);
+      }
+      .cam-box video { display: none; width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); background: #000; }
+      .cam-box.on video { display: block; }
+      .cam-start {
+        position: absolute; inset: 0; width: 100%; height: 100%; appearance: none; font: inherit;
+        background: none; border: none; cursor: pointer; color: rgba(240, 220, 176, 0.9);
+        display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px;
+        font-size: 12px; letter-spacing: 0.16em;
+      }
+      .cam-box.on .cam-start { display: none; }
+      .cam-start svg { width: 24px; height: 24px; fill: rgba(240, 220, 176, 0.85); }
+      .cam-dot {
+        position: absolute; right: 8px; bottom: 8px; width: 7px; height: 7px; border-radius: 50%;
+        background: #5a5344; display: none;
+      }
+      .cam-box.on .cam-dot { display: block; background: #57e389; box-shadow: 0 0 8px rgba(87, 227, 137, 0.9); }
+      .cam-stop {
+        position: absolute; top: 6px; right: 6px; width: 24px; height: 24px; min-height: 24px;
+        appearance: none; border: none; border-radius: 50%; cursor: pointer; padding: 0;
+        background: rgba(0,0,0,0.55); color: #f0dcb0; font-size: 14px; line-height: 1; display: none;
+      }
+      .cam-box.on .cam-stop { display: block; }
+      /* 倒数进度三点：小窗左上角极简显示，触发瞬间全亮闪一下 */
+      .seq-dots {
+        position: absolute; left: 7px; top: 6px; z-index: 3; pointer-events: none;
+        padding: 2px 8px 3px; border-radius: 999px; font-size: 10px; letter-spacing: 4px;
+        color: rgba(240, 220, 176, 0.95); background: rgba(0,0,0,0.38);
+        text-shadow: 0 0 8px rgba(232,178,84,0.8);
+        opacity: 0; transition: opacity 0.35s ease;
+      }
+      .seq-dots.on { opacity: 1; }
+      .seq-dots.flash { animation: seqFlash 0.7s ease; }
+      /* 手指状态五点：拇/食/中/无/小，判为伸出亮金色、收拢暗色，
+         只在摄像头开启时显示，帮用户看清系统认哪根手指没伸出来 */
+      .finger-dots {
+        position: absolute; left: 6px; bottom: 6px; z-index: 3; pointer-events: none;
+        display: none; gap: 5px; padding: 4px 7px 3px; border-radius: 999px;
+        background: rgba(0,0,0,0.38);
+      }
+      .cam-box.on .finger-dots { display: flex; }
+      .finger-dots .fd { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+      .finger-dots .fd i {
+        width: 6px; height: 6px; border-radius: 50%;
+        background: rgba(243, 234, 214, 0.22); transition: background 0.15s ease, box-shadow 0.15s ease;
+      }
+      .finger-dots .fd em {
+        font-style: normal; font-size: 8px; line-height: 1;
+        color: rgba(243, 234, 214, 0.55);
+      }
+      .finger-dots .fd.on i { background: #f0c96a; box-shadow: 0 0 7px rgba(240, 201, 106, 0.9); }
+      .finger-dots .fd.on em { color: #f0dcb0; }
+      @keyframes seqFlash {
+        0% { transform: scale(1); color: #f0dcb0; }
+        35% { transform: scale(1.45); color: #fff6dc; text-shadow: 0 0 18px rgba(255,214,120,1); }
+        100% { transform: scale(1); color: #f0dcb0; }
+      }
+
+      /* 语音常开指示：极简呼吸小圆点，界面隐形时也常亮可见 */
+      .voice-dot {
+        position: absolute; left: 18px; top: 18px; z-index: 6;
+        width: 9px; height: 9px; border-radius: 50%;
+        background: #e0483c; box-shadow: 0 0 10px rgba(224, 72, 60, 0.85);
+        opacity: 0; pointer-events: none; transition: opacity 0.4s ease;
+      }
+      .voice-dot.on { opacity: 1; animation: voicePulse 1.6s ease-in-out infinite; }
+      @keyframes voicePulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.45); } }
+      .controls button.listening { animation: voicePulse 1.6s ease-in-out infinite; }
+
+      @media (max-width: 720px) {
+        .cam-wrap { width: 80px; right: 10px; bottom: calc(10px + max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px))); }
+        .cam-status { font-size: 9.5px; margin-bottom: 4px; }
+        .cam-box { border-radius: 10px; border-color: rgba(232, 196, 120, 0.24); }
+        .cam-start { font-size: 10px; gap: 4px; }
+        .finger-dots { left: 4px; bottom: 4px; gap: 3px; padding: 3px 5px 2px; }
+        .finger-dots .fd em { font-size: 7px; }
+        .cam-start svg { width: 17px; height: 17px; }
+        .controls { left: 10px; gap: 6px; max-width: calc(100vw - 108px); flex-wrap: wrap;
+          bottom: calc(10px + max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px))); }
+        .controls form { gap: 6px; }
+        .controls input { width: min(108px, 29vw); padding: 6px 11px; font-size: 12px; }
+        .controls button { padding: 6px 11px; font-size: 11.5px; min-height: 2rem; }
+        .hint { left: 12px; font-size: 10px; max-width: calc(100vw - 116px); bottom: calc(84px + max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px))); }
+        .merry { font-size: clamp(16px, 4.6vw, 20px); }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .merry, .controls, .cam-wrap, .hint, .voice-dot, .finger-dots .fd i { transition: none; }
+        .voice-dot.on, .controls button.listening, .seq-dots.flash { animation: none; }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="stage" id="stage">
+      <canvas id="scene" role="img" aria-label="数万颗暖金光微粒聚成的圆锥圣诞树，间杂红绿小光点，纯黑夜空里满屏细雪飘落；张开手掌让光微粒散成光云并绕向右上角倾斜四十五度的轴自动逆时针旋转，张掌前后推拉可缩放，握拳聚回树形，依次比三二一再握拳会组成圣诞节快乐，连续点击激起扩散波纹后粒子自然聚合回当前形态，说出祝福后光微粒会重组成祝福文字"></canvas>
+      <div class="merry" id="merry" aria-hidden="true">Merry<br />Christmas</div>
+
+      <span class="voice-dot" id="voice-dot" aria-hidden="true"></span>
+      <p class="hint" id="hint">张掌散开·推拉缩放 / 握拳聚拢 / 3→2→1+握拳=圣诞节快乐 / 连点扩散</p>
+
+      <div class="controls">
+        <form id="wish-form">
+          <input id="wish-input" type="text" maxlength="18" placeholder="写一句祝福" aria-label="写一句祝福，光微粒会组成这行字" />
+          <button type="submit" class="primary">许愿</button>
+        </form>
+        <button type="button" id="btn-voice" aria-pressed="false">语音</button>
+        <button type="button" id="btn-toggle">散开</button>
+      </div>
+
+      <div class="cam-wrap">
+        <p class="cam-status" id="cam-status" aria-live="polite">手势未开启</p>
+        <div class="cam-box" id="cam-box">
+          <video id="cam-video" playsinline muted></video>
+          <span class="seq-dots" id="seq-dots" aria-hidden="true">○○○</span>
+          <div class="finger-dots" id="finger-dots" aria-hidden="true"><span class="fd"><i></i><em>拇</em></span><span class="fd"><i></i><em>食</em></span><span class="fd"><i></i><em>中</em></span><span class="fd"><i></i><em>无</em></span><span class="fd"><i></i><em>小</em></span></div>
+          <button type="button" class="cam-start" id="btn-camera">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 10.5V7a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-3.5l4 4v-11l-4 4z"/></svg>
+            开启手势
+          </button>
+          <button type="button" class="cam-stop" id="btn-cam-stop" aria-label="关闭摄像头">×</button>
+          <span class="cam-dot" aria-hidden="true"></span>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      (function () {
+        "use strict";
+        var canvas = document.getElementById("scene");
+        var merry = document.getElementById("merry");
+        var camStatus = document.getElementById("cam-status");
+        var btnToggle = document.getElementById("btn-toggle");
+        var reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        var isMobile = window.innerWidth < 720 || (window.matchMedia && window.matchMedia("(pointer: coarse) and (max-width: 1024px)").matches);
+
+        function rand(a, b) { return a + Math.random() * (b - a); }
+        function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+        function lerp(a, b, t) { return a + (b - a) * t; }
+        function gauss() { return (Math.random() + Math.random() + Math.random() - 1.5) / 1.5; }
+        function setStatus(s) { camStatus.textContent = s; }
+
+        /* 界面隐形：静置 3.6 秒淡出，任何操作唤回（输入/聆听时不藏） */
+        var idleTimer = null, listeningFlag = false;
+        /* 手势识别中隐藏其他 UI：摄像头开着且检测到手（或倒数/数字/
+           蓄力进行中）时，按钮、提示小字、标题平滑淡出，只留粒子、
+           雪、摄像头小窗（五指指示+进度点）与语音红点。
+           迟滞防闪烁：手须持续出现约0.25秒才隐藏（单帧误检不触发），
+           手离开后等约2秒才淡回（短暂跟丢<0.5秒界面纹丝不动）。
+           鼠标移动/触摸临时唤回约3秒方便点按钮，静置后若手还在
+           画面里自动再隐藏。摄像头没开时维持原有隐形逻辑不变。 */
+        var gestureUI = false;
+        var handSeenAt = 0;       /* 最近一次检测到手的时刻 */
+        var handPresentSince = 0; /* 本轮手持续出现的起始时刻 */
+        var uiPeekUntil = 0;      /* 鼠标/触摸临时唤回 UI 的截止时刻 */
+        function setGestureUI(on) {
+          if (gestureUI === on) return;
+          gestureUI = on;
+          document.body.classList.toggle("ui-gesture", on);
+        }
+        function updateGestureUI() {
+          var now = performance.now();
+          var handActive = camOn && handSeenAt &&
+            now - handSeenAt < 2000 && now - handPresentSince > 250;
+          var gestureActive = camOn &&
+            (mode === "digit" || mode === "charge" || seqStep > 0);
+          var typing = document.activeElement &&
+            document.activeElement.tagName === "INPUT";
+          setGestureUI(!!((handActive || gestureActive) &&
+            now >= uiPeekUntil && !typing));
+        }
+        /* 兜底巡检：手离开/临时唤回到期/打字结束都靠它把状态收敛，
+           即使手势结果回调停了也不会卡在隐藏态 */
+        setInterval(updateGestureUI, 250);
+        function wakeUI() {
+          document.body.classList.remove("ui-idle");
+          uiPeekUntil = performance.now() + 3000; /* 操作时 UI 临时出现 */
+          setGestureUI(false);
+          clearTimeout(idleTimer);
+          idleTimer = setTimeout(function () {
+            if (document.activeElement && document.activeElement.tagName === "INPUT") { wakeUI(); return; }
+            /* 语音常开时界面照常隐形，常亮呼吸小圆点作指示 */
+            document.body.classList.add("ui-idle");
+          }, 3600);
+        }
+        ["pointermove", "pointerdown", "keydown", "touchstart", "wheel"].forEach(function (ev) {
+          window.addEventListener(ev, wakeUI, { passive: true });
+        });
+        wakeUI();
+
+        /* ============================================================
+           一、光微粒：数万颗极小亮芯 + 本色光晕，靠密度成形
+           没有球面明暗、没有镜面高光点、没有实心圆盘边缘——
+           每颗只是「极小亮芯 + 羽化消散的光晕」，远看是光。
+           三套目标坐标：金树 / 球形光云 / 祝福文字，同一批微粒。
+           ============================================================ */
+        var N = isMobile ? 15000 : 34000;
+        var CENTER_Y = 11.6;
+        var pos = new Float32Array(N * 3);       /* 当前位置（物理模拟，逐帧上传） */
+        var vel = new Float32Array(N * 3);
+        var treePos = new Float32Array(N * 3);
+        var cloudPos = new Float32Array(N * 3);
+        var textPos = new Float32Array(N * 3);
+        var colors = new Float32Array(N * 3);
+        var sizes = new Float32Array(N);
+        var alphas = new Float32Array(N);
+        var phases = new Float32Array(N);
+        var heights = new Float32Array(N);       /* 树高参数 0 底 1 顶（延迟波浪用） */
+        var textFlag = new Float32Array(N);
+        var stiff = new Float32Array(N);         /* 每颗自己的弹簧刚度 k = ω² */
+        var dampC = new Float32Array(N);         /* 每颗自己的阻尼 c = 2ζω */
+        var delayUntil = new Float32Array(N);    /* 每颗自己的启动延迟（秒） */
+
+        var GOLD = [
+          [1.00, 0.66, 0.22], [1.00, 0.74, 0.32], [0.98, 0.58, 0.15],
+          [1.00, 0.82, 0.42], [0.95, 0.62, 0.20], [1.00, 0.70, 0.26]
+        ];
+        var RED = [[1.00, 0.20, 0.16], [0.92, 0.14, 0.18]];
+        var GREEN = [[0.30, 0.95, 0.48], [0.18, 0.82, 0.52]];
+
+        (function buildParticles() {
+          for (var i = 0; i < N; i++) {
+            var i3 = i * 3;
+            /* 高度分布：底部面积大、多放一些，投影密度大致均匀 */
+            var t = 1 - Math.pow(1 - Math.random(), 0.74);
+            heights[i] = t;
+            var y = 0.9 + t * 21.6;
+            var R = 8.8 * Math.pow(1 - t, 0.98) + 0.08;
+            var kind = Math.random(), ang, rr, bright;
+            if (kind < 0.52) {
+              /* 外壳：贴着圆锥表面，轮廓靠这一层 */
+              ang = rand(0, Math.PI * 2);
+              rr = R * rand(0.80, 1.0);
+              bright = rand(1.05, 1.45);
+            } else if (kind < 0.68) {
+              /* 螺旋光带：三条缠绕的灯串，给树结构感 */
+              var arm = (Math.random() * 3) | 0;
+              ang = t * Math.PI * 2 * 4.4 + arm * (Math.PI * 2 / 3) + gauss() * 0.30;
+              rr = R * rand(0.88, 1.02);
+              bright = rand(1.25, 1.65);
+            } else {
+              /* 内芯：稀疏填充撑体积，明显更暗，不堆白 */
+              ang = rand(0, Math.PI * 2);
+              rr = R * Math.sqrt(Math.random()) * 0.78;
+              bright = rand(0.38, 0.62);
+            }
+            treePos[i3] = Math.cos(ang) * rr + gauss() * 0.10;
+            treePos[i3 + 1] = y + gauss() * 0.16;
+            treePos[i3 + 2] = Math.sin(ang) * rr + gauss() * 0.10;
+
+            /* 光云：近球形，壳层偏密、边界成球，带一点体积感 */
+            var th = rand(0, Math.PI * 2), ph = Math.acos(rand(-1, 1));
+            var cr = 12.6 * (0.30 + 0.70 * Math.pow(Math.random(), 0.5));
+            cloudPos[i3] = Math.sin(ph) * Math.cos(th) * cr;
+            cloudPos[i3 + 1] = CENTER_Y + Math.cos(ph) * cr * 0.92;
+            cloudPos[i3 + 2] = Math.sin(ph) * Math.sin(th) * cr * 0.82;
+            textPos[i3] = cloudPos[i3]; textPos[i3 + 1] = cloudPos[i3 + 1]; textPos[i3 + 2] = cloudPos[i3 + 2];
+
+            /* 入场初始：散布在树周围的宽球壳里，带切向初速 */
+            var ith = rand(0, Math.PI * 2), iph = Math.acos(rand(-1, 1));
+            var ir = rand(10, 16);
+            pos[i3] = Math.sin(iph) * Math.cos(ith) * ir;
+            pos[i3 + 1] = CENTER_Y + Math.cos(iph) * ir * 0.8;
+            pos[i3 + 2] = Math.sin(iph) * Math.sin(ith) * ir * 0.8;
+            vel[i3] = -Math.sin(ith) * rand(0.4, 1.4);
+            vel[i3 + 1] = rand(-0.3, 0.3);
+            vel[i3 + 2] = Math.cos(ith) * rand(0.4, 1.4);
+
+            /* 颜色：八成多暖金，红绿只作少量彩色光点 */
+            var roll = Math.random(), col;
+            if (roll < 0.84) col = GOLD[(Math.random() * GOLD.length) | 0];
+            else if (roll < 0.92) col = RED[(Math.random() * RED.length) | 0];
+            else col = GREEN[(Math.random() * GREEN.length) | 0];
+            colors[i3] = col[0]; colors[i3 + 1] = col[1]; colors[i3 + 2] = col[2];
+
+            /* 大小：绝大多数是微粒，极少量稍大的装饰光点（仍是光，不是球）。
+               单颗 alpha 随面积反比压低，数量上去也不烧白。 */
+            var size;
+            if (Math.random() < 0.022) size = rand(7.0, 13.0);
+            else size = 2.4 + Math.pow(Math.random(), 2.1) * 4.2;
+            if (roll >= 0.84) size = Math.max(size, rand(3.2, 5.2)); /* 红绿光点要看得见 */
+            /* 单颗直径放大到约 1.35 倍；alpha 仍按原尺寸计算，亮度与光感保持不变 */
+            sizes[i] = size * 1.35;
+            alphas[i] = clamp(1.35 / Math.pow(size, 1.35), 0.08, 0.62) * bright * rand(0.7, 1.3);
+            if (roll >= 0.84) alphas[i] *= 1.45;
+            if (isMobile) alphas[i] *= 1.3; /* 手机微粒少，单颗补亮 */
+            if (t > 0.62) alphas[i] *= 1 - (t - 0.62) / 0.38 * 0.52; /* 上半部逐级限亮，防烧白 */
+            phases[i] = rand(0, Math.PI * 2);
+
+            /* 物理个性：刚度、阻尼各不相同 → 到位时间天然错落 */
+            var omega = rand(2.4, 4.3);
+            if (Math.random() < 0.12) omega = rand(1.5, 2.3); /* 一小撮慢悠悠的 */
+            var zeta = rand(0.48, 0.92);                       /* 欠阻尼：轻微过冲回弹 */
+            stiff[i] = omega * omega;
+            dampC[i] = 2 * zeta * omega;
+          }
+        })();
+
+        /* ============================================================
+           二、Three.js：满屏夜雪（对齐视频一）+ 光微粒 + 顶星
+           背景雪：纯黑底、密度高、覆盖全画面，大小/亮度跨度极大，
+           大量极细微点 + 中等雪点 + 少量大而虚焦的雪片掠过镜头。
+           ============================================================ */
+        var renderer = null, scene3 = null, camera3 = null, group = null, pivot = null;
+        var tmpQuatTilt = null, tmpQuatSpin = null, tmpVec = null;
+        var AXIS_Z = null, AXIS_Y = null;
+        var particleMat = null, snowMat = null, frontSnowMat = null, starSprite = null;
+        var posAttr = null;
+        var curDpr = 1, maxDpr = 2;
+
+        function makeStarTexture() {
+          var c = document.createElement("canvas"); c.width = c.height = 256;
+          var g = c.getContext("2d");
+          var grad = g.createRadialGradient(128, 128, 0, 128, 128, 128);
+          grad.addColorStop(0, "rgba(255,252,240,1)");
+          grad.addColorStop(0.12, "rgba(255,232,168,0.9)");
+          grad.addColorStop(0.32, "rgba(255,196,92,0.20)");
+          grad.addColorStop(1, "rgba(255,196,92,0)");
+          g.fillStyle = grad; g.fillRect(0, 0, 256, 256);
+          g.globalCompositeOperation = "lighter";
+          function spike(rot, len, wid, alpha) {
+            g.save(); g.translate(128, 128); g.rotate(rot);
+            var lg = g.createLinearGradient(0, -len, 0, len);
+            lg.addColorStop(0, "rgba(255,214,120,0)");
+            lg.addColorStop(0.5, "rgba(255,250,228," + alpha + ")");
+            lg.addColorStop(1, "rgba(255,214,120,0)");
+            g.fillStyle = lg;
+            g.beginPath();
+            g.moveTo(0, -len); g.quadraticCurveTo(wid, 0, 0, len);
+            g.quadraticCurveTo(-wid, 0, 0, -len); g.fill();
+            g.restore();
+          }
+          spike(0, 124, 11, 0.95); spike(Math.PI / 2, 104, 9, 0.85);
+          spike(Math.PI / 4, 50, 5, 0.5); spike(-Math.PI / 4, 50, 5, 0.5);
+          return new THREE.CanvasTexture(c);
+        }
+
+        /* 光微粒着色器：亮芯极小、光晕羽化消散，没有实体边缘 */
+        var P_VERT = [
+          "attribute vec3 aColor; attribute float aSize; attribute float aAlpha;",
+          "attribute float aPhase; attribute float aTextFlag;",
+          "uniform float uTime, uScale, uReveal, uTextAmt, uDrift, uSizeMul;",
+          "varying vec3 vColor; varying float vAlpha; varying float vSpark;",
+          "void main(){",
+          /* 待机漂移：每颗相位独立，树是活的；成字时字形微粒收敛静止 */
+          "  float driftAmt = uDrift * (0.45 + fract(aPhase * 3.17)) * (1.0 - 0.88 * uTextAmt * aTextFlag);",
+          "  vec3 p = position + vec3(",
+          "    sin(uTime * 0.62 + aPhase * 17.0),",
+          "    sin(uTime * 0.53 + aPhase * 23.0),",
+          "    cos(uTime * 0.58 + aPhase * 13.0)) * driftAmt;",
+          "  vec4 mv = modelViewMatrix * vec4(p, 1.0);",
+          "  float depth = max(-mv.z, 1.0);",
+          /* 深度衰减：后层明显更暗，纵深立起来，也不堆白 */
+          "  float depthF = clamp(pow(40.0 / depth, 1.45), 0.42, 1.22);",
+          /* 独立闪烁：呼吸 + 偶尔一闪，相位各不相同 */
+          "  float spd = 0.55 + fract(aPhase * 7.31) * 1.9;",
+          "  float tw = 0.84 + 0.34 * sin(uTime * spd + aPhase * 41.0);",
+          "  float spark = pow(max(sin(uTime * 0.85 + aPhase * 97.0), 0.0), 24.0);",
+          "  vSpark = spark * smoothstep(3.6, 8.0, aSize);",
+          "  float bright = tw + spark * 0.55 * smoothstep(2.6, 6.0, aSize);",
+          "  vColor = mix(aColor, vec3(1.0, 0.86, 0.55), uTextAmt * aTextFlag * 0.60);",
+          /* 点击扩散只走物理冲量（推开+打旋），着色不做任何染色/增亮/放大，
+             粒子全程保持本来的金红绿颜色与亮度 */
+          "  vAlpha = aAlpha * uReveal * depthF * bright",
+          "         * mix(1.0, mix(0.15, 2.55, aTextFlag), uTextAmt);",
+          "  float sizeMul = uSizeMul * mix(1.0, mix(0.55, 0.92, aTextFlag), uTextAmt);",
+          "  gl_PointSize = max(aSize * sizeMul * uScale * (34.0 / depth), 2.8);",
+          "  gl_Position = projectionMatrix * mv;",
+          "}"
+        ].join("\n");
+        var P_FRAG = [
+          "uniform float uIntensity;",
+          "varying vec3 vColor; varying float vAlpha; varying float vSpark;",
+          "void main(){",
+          "  vec2 uv = (gl_PointCoord - 0.5) * 2.0;",
+          "  float d2 = dot(uv, uv);",
+          "  if (d2 > 1.0) discard;",
+          /* 极小亮芯 + 本色柔光晕 + 外层淡辉，边缘羽化到零 */
+          "  float core = exp(-d2 * 10.0);",
+          "  float halo = exp(-d2 * 2.6);",
+          "  float glow = exp(-d2 * 1.1) * 0.16;",
+          "  vec3 coreCol = mix(vColor, vec3(1.0, 0.93, 0.78), 0.55);",
+          "  vec3 col = vColor * (halo * 0.62 + glow) + coreCol * core * 0.95;",
+          "  col += vec3(1.0, 0.95, 0.82) * vSpark * core * 0.8;",
+          "  float a = (core * 0.85 + halo * 0.38 + glow) * vAlpha * uIntensity;",
+          "  gl_FragColor = vec4(col, a);",
+          "}"
+        ].join("\n");
+
+        /* 背景雪着色器：不规则拉长雪片，大小亮度跨度大，持续下落漂移 */
+        var SNOW_VERT = [
+          "attribute float aSeed; attribute float aSize; attribute float aAlpha;",
+          "uniform float uTime; uniform float uDpr; uniform float uWind; uniform float uFront;",
+          "varying float vA; varying float vSeed;",
+          "void main(){",
+          "  vec3 p = position;",
+          "  float sizeN = clamp(aSize / 6.0, 0.0, 1.0);",
+          "  float speed = (0.55 + fract(aSeed * 7.31) * 0.9 + sizeN * 1.9) * mix(1.0, 1.7, uFront);",
+          "  p.y = -9.0 + mod(p.y + 9.0 - uTime * speed, 52.0);",
+          "  float swayAmp = (0.55 + sizeN * 1.5) * mix(1.0, 2.2, uFront);",
+          "  p.x += sin(uTime * (0.20 + fract(aSeed * 3.77) * 0.4) + aSeed * 61.0) * swayAmp",
+          "       + uWind * (0.35 + sizeN * 1.15) + uTime * (0.12 + sizeN * 0.30);",
+          "  p.x = mod(p.x + 74.0, 148.0) - 74.0;",
+          "  vec4 mv = modelViewMatrix * vec4(p, 1.0);",
+          "  vSeed = aSeed;",
+          "  vA = aAlpha;",
+          "  gl_PointSize = aSize * uDpr * (40.0 / max(-mv.z, 4.0));",
+          "  gl_Position = projectionMatrix * mv;",
+          "}"
+        ].join("\n");
+        var SNOW_FRAG = [
+          "uniform float uFront;",
+          "varying float vA; varying float vSeed;",
+          "void main(){",
+          "  vec2 uv = gl_PointCoord - 0.5;",
+          "  float ang = vSeed * 6.2831;",
+          "  float ca = cos(ang), sa = sin(ang);",
+          "  uv = mat2(ca, -sa, sa, ca) * uv;",
+          "  uv.y *= mix(1.55, 1.15, uFront);", /* 雪片略拉长，不是正圆星点 */
+          "  float d = length(uv) * 2.0;",
+          "  float irregular = 0.82 + 0.18 * sin(uv.x * 17.0 + vSeed * 90.0) * sin(uv.y * 15.0 - vSeed * 70.0);",
+          "  float a = (uFront > 0.5 ? exp(-d * d * 2.0) : smoothstep(1.0, 0.12, d)) * irregular * vA;",
+          "  vec3 col = mix(vec3(0.80, 0.87, 1.0), vec3(1.0), fract(vSeed * 5.37));",
+          "  gl_FragColor = vec4(col, a);",
+          "}"
+        ].join("\n");
+
+        function buildSnow(count, front) {
+          var sPos = new Float32Array(count * 3);
+          var sSeed = new Float32Array(count);
+          var sSize = new Float32Array(count);
+          var sAlpha = new Float32Array(count);
+          for (var i = 0; i < count; i++) {
+            sPos[i * 3] = rand(-74, 74);
+            sPos[i * 3 + 1] = rand(-9, 43);
+            if (front) {
+              sPos[i * 3 + 2] = rand(7, 15);
+              sSize[i] = rand(13, 40);
+              sAlpha[i] = rand(0.04, 0.11);
+            } else {
+              /* 纵深分布：大半在树后铺满画面，少量在树前 */
+              var zr = Math.random();
+              sPos[i * 3 + 2] = zr < 0.72 ? rand(-46, -10) : zr < 0.94 ? rand(-10, 3) : rand(3, 8);
+              var sr = Math.random();
+              if (sr < 0.62) sSize[i] = rand(0.9, 2.0);         /* 大量极细微点 */
+              else if (sr < 0.87) sSize[i] = rand(2.0, 3.6);    /* 中等雪点 */
+              else if (sr < 0.978) sSize[i] = rand(3.6, 6.5);   /* 较大雪片 */
+              else sSize[i] = rand(6.5, 13.0);                  /* 少量虚焦大片 */
+              /* 亮度跨度大：多数暗淡，少数明亮 */
+              sAlpha[i] = Math.min(1, 0.23 + Math.pow(Math.random(), 2.0) * 1.05);
+              if (sSize[i] > 6.5) sAlpha[i] *= 0.36;
+              else if (sSize[i] > 3.6) sAlpha[i] *= 0.66;
+            }
+            sSeed[i] = Math.random();
+          }
+          var geo = new THREE.BufferGeometry();
+          geo.setAttribute("position", new THREE.BufferAttribute(sPos, 3));
+          geo.setAttribute("aSeed", new THREE.BufferAttribute(sSeed, 1));
+          geo.setAttribute("aSize", new THREE.BufferAttribute(sSize, 1));
+          geo.setAttribute("aAlpha", new THREE.BufferAttribute(sAlpha, 1));
+          var mat = new THREE.ShaderMaterial({
+            transparent: true, depthWrite: false, depthTest: false,
+            uniforms: {
+              uTime: { value: 0 }, uDpr: { value: 1 },
+              uWind: { value: 0 }, uFront: { value: front ? 1 : 0 }
+            },
+            vertexShader: SNOW_VERT, fragmentShader: SNOW_FRAG
+          });
+          var pts = new THREE.Points(geo, mat);
+          pts.frustumCulled = false;
+          pts.renderOrder = front ? 10 : 0;
+          return { pts: pts, mat: mat };
+        }
+
+        function initThree() {
+          renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: false, alpha: false, powerPreference: "high-performance" });
+          maxDpr = Math.min(window.devicePixelRatio || 1, 2);
+          curDpr = maxDpr;
+          renderer.setPixelRatio(curDpr);
+          renderer.setClearColor(0x000000, 1);
+          scene3 = new THREE.Scene();
+          camera3 = new THREE.PerspectiveCamera(55, 1, 0.1, 320);
+          camera3.position.set(0, 12.4, 36);
+          camera3.lookAt(0, 11.4, 0);
+
+          /* 满屏夜雪：密度对齐视频一（桌面一万五千片，手机八千五） */
+          var snow = buildSnow(isMobile ? 11500 : 19500, false);
+          snowMat = snow.mat;
+          scene3.add(snow.pts);
+          var frontSnow = buildSnow(isMobile ? 60 : 110, true);
+          frontSnowMat = frontSnow.mat;
+          scene3.add(frontSnow.pts);
+
+          /* 光微粒：单层加色混合，亮芯+光晕在同一着色器里 */
+          group = new THREE.Group();
+          scene3.add(group);
+          /* 旋转枢轴在粒子云中心：斜轴旋转/回正都绕中心转，不甩偏画面 */
+          pivot = new THREE.Group();
+          pivot.position.set(0, CENTER_Y, 0);
+          group.add(pivot);
+          var inner = new THREE.Group();
+          inner.position.set(0, -CENTER_Y, 0);
+          pivot.add(inner);
+          tmpQuatTilt = new THREE.Quaternion();
+          tmpQuatSpin = new THREE.Quaternion();
+          tmpVec = new THREE.Vector3();
+          AXIS_Z = new THREE.Vector3(0, 0, 1);
+          AXIS_Y = new THREE.Vector3(0, 1, 0);
+          var geo = new THREE.BufferGeometry();
+          posAttr = new THREE.BufferAttribute(pos, 3);
+          posAttr.setUsage(THREE.DynamicDrawUsage);
+          geo.setAttribute("position", posAttr);
+          geo.setAttribute("aColor", new THREE.BufferAttribute(colors, 3));
+          geo.setAttribute("aSize", new THREE.BufferAttribute(sizes, 1));
+          geo.setAttribute("aAlpha", new THREE.BufferAttribute(alphas, 1));
+          geo.setAttribute("aPhase", new THREE.BufferAttribute(phases, 1));
+          geo.setAttribute("aTextFlag", new THREE.BufferAttribute(textFlag, 1));
+          group.userData.geo = geo;
+          particleMat = new THREE.ShaderMaterial({
+            transparent: true, depthWrite: false, depthTest: false,
+            blending: THREE.AdditiveBlending,
+            uniforms: {
+              uTime: { value: 0 }, uScale: { value: 1 }, uReveal: { value: 0 },
+              uTextAmt: { value: 0 }, uDrift: { value: 0.06 }, uSizeMul: { value: 1 },
+              uIntensity: { value: 1.08 }
+            },
+            vertexShader: P_VERT, fragmentShader: P_FRAG
+          });
+          var pts = new THREE.Points(geo, particleMat);
+          pts.frustumCulled = false;
+          pts.renderOrder = 3;
+          inner.add(pts);
+
+          /* 顶星：小而亮的四角星芒 */
+          starSprite = new THREE.Sprite(new THREE.SpriteMaterial({
+            map: makeStarTexture(), color: 0xfff3d0, transparent: true, opacity: 0,
+            depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending
+          }));
+          starSprite.scale.set(3.3, 3.3, 1);
+          starSprite.position.set(0, 23.9, 0);
+          starSprite.renderOrder = 6;
+          inner.add(starSprite);
+
+          resize();
+        }
+
+        /* ============================================================
+           三、有机物理：弹簧-阻尼 + 噪声流场 + 逐粒子延迟波浪
+           没有统一缓动曲线：每颗微粒有自己的刚度、阻尼、启动延迟，
+           飞行途中被气流推偏打旋，到位带轻微过冲，错落成波浪。
+           ============================================================ */
+        var mode = "entering"; /* entering | tree | cloud | text | digit（手指数字） | charge（触发蓄力） */
+        var digitShown = 0;        /* 当前粒子组成的数字 1/2/3，0 = 未显示 */
+        var digitReturnMode = "tree"; /* 数字消失后回到树还是光云 */
+        var targetRef = treePos;
+        var reveal = 0, textAmt = 0, textAmtTarget = 0;
+        var driftAmt = 0.06, driftTarget = 0.06;
+        var sizeMul = 1, sizeMulTarget = 1;
+        var noiseBoost = 0;          /* 过渡期气流强度，指数衰减 */
+        var treeAmt = 0, starFlash = 0;
+        /* 朝向只有一套：spinAngle 绕自身轴转，tiltAmt 把转轴斜向右上角。
+           树形：tiltAmt=0，绕竖轴缓慢自转（原待机自转保留）；
+           张掌散开：先竖直散开成光云，散开基本到位后 tiltAmt 才平滑→1，
+           转轴倾斜45°指向右上角，整团光云绕斜轴自动逆时针旋转
+           （速度带极轻微呼吸，不机械匀速）——树形和散开过程中绝不倾斜，
+           不是整棵树先斜过来再散开；
+           握拳聚回/数字/文字：tiltAmt 先平滑回0、姿态回正，绝不跳正，
+           聚回成树时已经竖直。不再有拖拽/手掌移动的上下左右翻转。 */
+        var spinAngle = 0, spinVel = 0, tiltAmt = 0;
+        var scatterAt = 0, tiltReady = false; /* 散开时刻与“散开到位、可开始斜转”标记 */
+        var chargePos = new Float32Array(N * 3); /* 触发前蓄力收束的小球目标 */
+        for (var ci = 0; ci < N; ci++) {
+          var cth = rand(0, Math.PI * 2), cph = Math.acos(rand(-1, 1));
+          var cr2 = 2.7 * Math.pow(Math.random(), 0.6);
+          chargePos[ci * 3] = Math.sin(cph) * Math.cos(cth) * cr2;
+          chargePos[ci * 3 + 1] = CENTER_Y + Math.cos(cph) * cr2 * 0.92;
+          chargePos[ci * 3 + 2] = Math.sin(cph) * Math.sin(cth) * cr2 * 0.75;
+        }
+        var zoom = 1, zoomVel = 0, zoomTarget = 1; /* 缩放也是弹簧 */
+        var groupScaleX = 1;
+        var lastInteract = 0, textTimers = [];
+        var simTime = 0;
+
+        /* 指针/手掌连续影响：附近微粒被轻轻推开并打旋，形成涟漪 */
+        var ptrLocal = { x: 0, y: -999, z: 0 };
+        var ptrStrength = 0, ptrActiveUntil = 0;
+
+        function setTargets(ref, waveFn) {
+          targetRef = ref;
+          for (var i = 0; i < N; i++) delayUntil[i] = simTime + waveFn(i);
+          noiseBoost = 1;
+        }
+        function waveBottomUp(i) { return heights[i] * 0.85 + Math.random() * 0.38; }
+        function waveCenterOut(i) {
+          var i3 = i * 3;
+          var dx = pos[i3], dy = pos[i3 + 1] - CENTER_Y, dz = pos[i3 + 2];
+          var d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+          return clamp(d / 15, 0, 1) * 0.5 + Math.random() * 0.32;
+        }
+        function waveText(i) { return Math.random() * 0.55 + (textFlag[i] > 0.5 ? 0 : 0.28); }
+
+        function impulseRadial(strength, swirl) {
+          for (var i = 0; i < N; i++) {
+            var i3 = i * 3;
+            var dx = pos[i3], dy = pos[i3 + 1] - CENTER_Y, dz = pos[i3 + 2];
+            var d = Math.max(Math.sqrt(dx * dx + dy * dy + dz * dz), 0.5);
+            var s = strength * rand(0.55, 1.35);
+            vel[i3] += (dx / d) * s + (-dz / d) * swirl * rand(0.4, 1.2);
+            vel[i3 + 1] += (dy / d) * s * 0.7 + rand(-0.25, 0.45);
+            vel[i3 + 2] += (dz / d) * s + (dx / d) * swirl * rand(0.4, 1.2);
+          }
+        }
+
+        function syncToggleLabel() {
+          btnToggle.textContent = (mode === "cloud" || mode === "text" || mode === "digit" || mode === "charge") ? "聚拢" : "散开";
+        }
+        function scatter(force) {
+          if (mode === "cloud" || mode === "text" || mode === "charge") return;
+          digitShown = 0;
+          mode = "cloud"; lastInteract = performance.now(); syncToggleLabel();
+          /* 倾斜与散开解耦：先竖直散开，渲染循环确认散开到位后才开始斜转 */
+          scatterAt = performance.now(); tiltReady = false;
+          merry.classList.remove("on");
+          textAmtTarget = 0; driftTarget = 0.34; sizeMulTarget = 1.14;
+          if (reduced) { snapTo(cloudPos); return; }
+          /* 先被一阵风吹散（径向+旋涡冲量），再各自漂向光云位置 */
+          impulseRadial(1.7 * (force || 1), 1.0 * (force || 1));
+          setTargets(cloudPos, waveCenterOut);
+        }
+        function gather() {
+          clearTextTimers();
+          digitShown = 0;
+          tiltReady = false; /* 聚回时先停转回正，树形全程竖直 */
+          mode = "tree"; lastInteract = performance.now(); syncToggleLabel();
+          textAmtTarget = 0; driftTarget = 0.06; sizeMulTarget = 1;
+          if (reduced) { snapTo(treePos); merry.classList.add("on"); return; }
+          /* 像被吸回来：自下而上波浪启动，路径各不相同 */
+          impulseRadial(-0.35, 0.55);
+          setTargets(treePos, waveBottomUp);
+          setTimeout(function () { if (mode === "tree") { merry.classList.add("on"); flashStar(); } }, 2100);
+        }
+        function snapTo(ref) {
+          targetRef = ref;
+          for (var i = 0; i < N * 3; i++) { pos[i] = ref[i]; vel[i] = 0; }
+          if (posAttr) posAttr.needsUpdate = true;
+        }
+        function flashStar() {
+          if (reduced) return;
+          starFlash = 1;
+        }
+        function toggleScatter(force) {
+          if (mode === "cloud" || mode === "text" || mode === "digit" || mode === "charge") gather(); else scatter(force);
+        }
+        btnToggle.addEventListener("click", function () { wakeUI(); resetSeq(); toggleScatter(1); });
+
+        /* 物理步进：半隐式欧拉子步，弹簧趋向目标 + 旋度噪声气流 + 指针涟漪 */
+        function simStep(dt) {
+          if (reduced) return;
+          var sub = Math.min(12, Math.max(2, Math.ceil(dt / 0.021)));
+          var h = dt / sub;
+          var t = simTime;
+          var ptrOn = performance.now() < ptrActiveUntil && ptrStrength > 0.5;
+          var px = ptrLocal.x, py = ptrLocal.y, pz = ptrLocal.z;
+          var pStr = ptrStrength;
+          for (var s = 0; s < sub; s++) {
+            t += h;
+            for (var i = 0; i < N; i++) {
+              var i3 = i * 3;
+              var x = pos[i3], y = pos[i3 + 1], z = pos[i3 + 2];
+              var dx = targetRef[i3] - x;
+              var dy = targetRef[i3 + 1] - y;
+              var dz = targetRef[i3 + 2] - z;
+              /* 延迟未到：弹簧几乎不发力，只随气流漂 → 波浪式依次启动 */
+              var ramp = clamp((t - delayUntil[i]) / 0.28 + 1, 0, 1);
+              var k = stiff[i] * (0.04 + 0.96 * ramp * ramp);
+              if (textAmt > 0.02 && textFlag[i] > 0.5) k *= 1 + 0.9 * textAmt;
+              var c = dampC[i];
+              var ax = k * dx - c * vel[i3];
+              var ay = k * dy - c * vel[i3 + 1];
+              var az = k * dz - c * vel[i3 + 2];
+              /* 噪声流场：旋度式气流，途中推偏打旋；离目标越远/过渡越强 */
+              var dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+              var amp = 0.5 + noiseBoost * 2.7 + clamp(dist * 0.20, 0, 1.5);
+              if (textAmt > 0.02) amp *= 1 - 0.78 * textAmt * textFlag[i];
+              var ph = phases[i];
+              var s1 = Math.sin(y * 0.30 + z * 0.21 + t * 0.55 + ph);
+              var s2 = Math.sin(z * 0.26 + x * 0.19 - t * 0.47 + ph * 1.7);
+              var s3 = Math.sin(x * 0.24 + y * 0.28 + t * 0.51 + ph * 2.3);
+              ax += (s2 - s3) * amp;
+              ay += (s3 - s1) * amp * 0.8;
+              az += (s1 - s2) * amp;
+              /* 指针/手掌涟漪：径向推开 + 切向打旋，距离高斯衰减 */
+              if (ptrOn) {
+                var qx = x - px, qy = y - py, qz = z - pz;
+                var q2 = qx * qx + qy * qy + qz * qz;
+                if (q2 < 42) {
+                  var qd = Math.max(Math.sqrt(q2), 0.25);
+                  var fall = Math.exp(-q2 / 14.5) * pStr;
+                  ax += (qx / qd) * fall + (-qy / qd) * fall * 0.55;
+                  ay += (qy / qd) * fall + (qx / qd) * fall * 0.55;
+                  az += (qz / qd) * fall * 0.6;
+                }
+              }
+              vel[i3] += ax * h;
+              vel[i3 + 1] += ay * h;
+              vel[i3 + 2] += az * h;
+              pos[i3] = x + vel[i3] * h;
+              pos[i3 + 1] = y + vel[i3 + 1] * h;
+              pos[i3 + 2] = z + vel[i3 + 2] * h;
+            }
+          }
+          simTime += dt;
+          noiseBoost *= Math.exp(-dt * 0.55);
+          if (posAttr) posAttr.needsUpdate = true;
+        }
+
+        /* --- 祝福文字：采样字形，微粒被气流带去组成字，正面朝向 --- */
+        function assignTextTargets(str) {
+          var clean = str.replace(/\s+/g, " ").trim().slice(0, 18);
+          var lines;
+          var narrow = window.innerWidth < window.innerHeight * 0.85;
+          if (narrow && clean.length > 4 && clean.length <= 10) { var hn = Math.ceil(clean.length / 2); lines = [clean.slice(0, hn), clean.slice(hn)]; }
+          else if (clean.length <= 6) lines = [clean];
+          else if (clean.length <= 12) { var h = Math.ceil(clean.length / 2); lines = [clean.slice(0, h), clean.slice(h)]; }
+          else { var h3 = Math.ceil(clean.length / 3); lines = [clean.slice(0, h3), clean.slice(h3, h3 * 2), clean.slice(h3 * 2)]; }
+          var oc = document.createElement("canvas"); oc.width = 1024; oc.height = 576;
+          var octx = oc.getContext("2d");
+          var fs = lines.length === 1 ? 310 : lines.length === 2 ? 262 : 168;
+          octx.font = "500 " + fs + "px 'PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif";
+          var maxW = 0;
+          lines.forEach(function (ln) { maxW = Math.max(maxW, octx.measureText(ln).width); });
+          if (maxW > 880) {
+            fs = Math.floor(fs * 880 / maxW);
+            octx.font = "500 " + fs + "px 'PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif";
+            maxW = 0;
+            lines.forEach(function (ln) { maxW = Math.max(maxW, octx.measureText(ln).width); });
+          }
+          octx.fillStyle = "#fff"; octx.textAlign = "center"; octx.textBaseline = "middle";
+          var lineH = fs * 1.22, totalH = lineH * lines.length;
+          lines.forEach(function (ln, li) {
+            octx.fillText(ln, oc.width / 2, oc.height / 2 - totalH / 2 + lineH * (li + 0.5));
+          });
+          var img = octx.getImageData(0, 0, oc.width, oc.height).data;
+          var pts = [];
+          for (var py = 0; py < oc.height; py += 2) {
+            for (var px = 0; px < oc.width; px += 2) {
+              if (img[(py * oc.width + px) * 4 + 3] > 128) pts.push([px, py]);
+            }
+          }
+          for (var s = pts.length - 1; s > 0; s--) {
+            var j = (Math.random() * (s + 1)) | 0, tmp = pts[s]; pts[s] = pts[j]; pts[j] = tmp;
+          }
+          var visW = camera3 ? 2 * Math.tan(27.5 * Math.PI / 180) * camera3.position.z * camera3.aspect / groupScaleX : 34;
+          var worldW = Math.min(30, visW * 0.90), worldH = worldW * oc.height / oc.width;
+          var use = Math.min(pts.length * 3, Math.floor(N * 0.78));
+          /* 按当前横坐标排序再分配：路径少交叉，流动更优雅 */
+          var order = [];
+          for (var oi = 0; oi < N; oi++) order.push(oi);
+          order.sort(function (a, b) { return pos[a * 3] - pos[b * 3]; });
+          var glyphPts = [];
+          for (var gi = 0; gi < use; gi++) glyphPts.push(pts[gi % pts.length]);
+          glyphPts.sort(function (a, b) { return a[0] - b[0]; });
+          for (var n = 0; n < N; n++) {
+            var idx = order[n], i3 = idx * 3;
+            if (n < use && pts.length) {
+              var p = glyphPts[n];
+              textPos[i3] = (p[0] / oc.width - 0.5) * worldW + gauss() * 0.05;
+              textPos[i3 + 1] = CENTER_Y + (0.5 - p[1] / oc.height) * worldH + gauss() * 0.05;
+              textPos[i3 + 2] = gauss() * 0.35;
+              textFlag[idx] = 1;
+            } else {
+              textPos[i3] = cloudPos[i3] * 1.18;
+              textPos[i3 + 1] = cloudPos[i3 + 1];
+              textPos[i3 + 2] = cloudPos[i3 + 2] - 3.0;
+              textFlag[idx] = 0;
+            }
+          }
+          if (group && group.userData.geo) {
+            group.userData.geo.attributes.aTextFlag.needsUpdate = true;
+          }
+        }
+        function clearTextTimers() {
+          textTimers.forEach(clearTimeout); textTimers = [];
+        }
+        function showText(str, holdMs) {
+          if (!str || !str.trim()) return;
+          clearTextTimers();
+          resetSeq(); /* 成字后倒数清零（触发闪烁的进度点由 flashSeqDots 保留） */
+          digitShown = 0;
+          assignTextTargets(str);
+          mode = "text"; lastInteract = performance.now(); syncToggleLabel();
+          merry.classList.remove("on");
+          textAmtTarget = 1; driftTarget = 0.10; sizeMulTarget = 1;
+          /* 斜轴在渲染循环里平滑回正、转角弹簧收敛正面，字始终可读 */
+          if (reduced) { snapTo(textPos); textAmt = 1; }
+          else setTargets(textPos, waveText);
+          textTimers.push(setTimeout(function () {
+            if (mode !== "text") return;
+            gather();
+          }, reduced ? 3500 : (holdMs || 8500)));
+        }
+
+        /* 手指数字：同一批金粒子组成 3/2/1，正面朝向；手指一变数字跟着变，
+           不设定时恢复——手离开或换手势时由手势逻辑收起，回到树/光云 */
+        function showDigit(d) {
+          if (digitShown === d && mode === "digit") return;
+          if (mode !== "digit") digitReturnMode = (mode === "cloud") ? "cloud" : "tree";
+          clearTextTimers();
+          digitShown = d;
+          assignTextTargets(String(d));
+          mode = "digit"; lastInteract = performance.now(); syncToggleLabel();
+          merry.classList.remove("on");
+          textAmtTarget = 1; driftTarget = 0.10; sizeMulTarget = 1;
+          /* 数字不斜转：斜轴平滑回正、正面朝向（渲染循环统一处理） */
+          if (reduced) { snapTo(textPos); textAmt = 1; }
+          else setTargets(textPos, waveText);
+        }
+        function clearDigitDisplay() {
+          if (!digitShown) return;
+          digitShown = 0;
+          if (mode !== "digit") return;
+          if (digitReturnMode === "cloud") scatter(1); else gather();
+        }
+
+        /* 3→2→1 后握拳的最终触发：先短暂收束蓄力（粒子向中心微微吸一下），
+           再绽放扩散、重组成“圣诞节快乐”正面大字（弹簧过冲落点），
+           从握拳到字成型约1.3秒；停留数秒后优雅聚回树形。 */
+        function celebrate() {
+          flashSeqDots(); /* 进度三点全亮闪一下再消失 */
+          resetSeq();
+          clearTextTimers();
+          digitShown = 0;
+          merry.classList.remove("on");
+          lastInteract = performance.now();
+          if (reduced) { showText("圣诞节快乐", 6000); return; }
+          mode = "charge"; syncToggleLabel();
+          textAmtTarget = 0.15; driftTarget = 0.05; sizeMulTarget = 0.94;
+          impulseRadial(-2.4, 0.9); /* 向中心收束、带一点旋 */
+          noiseBoost = Math.max(noiseBoost, 0.7);
+          setTargets(chargePos, function () { return Math.random() * 0.10; });
+          textTimers.push(setTimeout(function () {
+            if (mode !== "charge") return;
+            impulseRadial(3.0, 1.5); /* 绽放：向外扩散打旋 */
+            noiseBoost = 1.15;
+            flashStar();
+            showText("圣诞节快乐", 6000);
+          }, 420));
+        }
+
+        document.getElementById("wish-form").addEventListener("submit", function (e) {
+          e.preventDefault();
+          var input = document.getElementById("wish-input");
+          if (input.value.trim()) { showText(input.value); input.blur(); wakeUI(); }
+        });
+
+        /* --- 语音祝福：常开监听（Web Speech API continuous + 自动重启）---
+           点一次开启后持续监听：说一句，粒子就变成那句话；说下一句再变下一句，
+           不用每次重新点。再点一次按钮才关闭。浏览器静默断开会自动重连。 */
+        var btnVoice = document.getElementById("btn-voice");
+        var voiceDot = document.getElementById("voice-dot");
+        var recog = null, listening = false;
+        var voiceOn = false;          /* 用户意图：常开中（自动重启的依据） */
+        var voiceRestartTimer = null, voiceRestartDelay = 350;
+        var voiceSessionStart = 0;
+        var lastSpoken = "", lastSpokenAt = 0;
+
+        function voiceUI() {
+          btnVoice.textContent = voiceOn ? "聆听中" : "语音";
+          btnVoice.classList.toggle("listening", voiceOn);
+          btnVoice.setAttribute("aria-pressed", voiceOn ? "true" : "false");
+          voiceDot.classList.toggle("on", voiceOn);
+          listeningFlag = voiceOn;
+        }
+        function voiceStart() {
+          if (!voiceOn || listening || !recog) return;
+          try { recog.start(); }
+          catch (err) { scheduleVoiceRestart(); } /* 已在运行等状态冲突，稍后再试 */
+        }
+        function scheduleVoiceRestart() {
+          if (!voiceOn || voiceRestartTimer) return;
+          voiceRestartTimer = setTimeout(function () {
+            voiceRestartTimer = null;
+            voiceStart();
+          }, voiceRestartDelay);
+          /* 若会话刚起就断（网络/服务异常），逐步拉长间隔防死循环；正常会话后复位 */
+          voiceRestartDelay = Math.min(voiceRestartDelay * 1.8, 4000);
+        }
+        function buildRecog() {
+          var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+          if (!SR) return null;
+          var r = new SR();
+          r.lang = "zh-CN"; r.continuous = true;
+          r.interimResults = true; r.maxAlternatives = 1;
+          r.onstart = function () {
+            listening = true; voiceSessionStart = performance.now();
+            voiceUI();
+            setStatus("聆听中，说一句祝福…");
+          };
+          r.onresult = function (ev) {
+            voiceRestartDelay = 350; /* 能出结果说明链路正常 */
+            var interim = "", finalText = "";
+            for (var i = ev.resultIndex; i < ev.results.length; i++) {
+              if (ev.results[i].isFinal) finalText += ev.results[i][0].transcript;
+              else interim += ev.results[i][0].transcript;
+            }
+            if (interim.trim()) setStatus("“" + interim.trim() + "”");
+            var clean = finalText.replace(/[\s，。！？、,.!?;；:：…·~～""''「」]/g, "");
+            if (clean.length < 2) return; /* 空结果/过短噪声不触发 */
+            var now = performance.now();
+            if (clean === lastSpoken && now - lastSpokenAt < 3000) return; /* 同一句不重复触发 */
+            lastSpoken = clean; lastSpokenAt = now;
+            setStatus("“" + finalText.trim() + "”");
+            showText(finalText); /* 成字展示中说新话直接切换，不卡死 */
+          };
+          r.onerror = function (ev) {
+            if (ev.error === "not-allowed" || ev.error === "service-not-allowed") {
+              voiceOn = false; voiceUI();
+              setStatus("麦克风未授权，请打字许愿");
+            }
+            /* no-speech / aborted / network：不打扰，onend 后自动重启 */
+          };
+          r.onend = function () {
+            listening = false;
+            if (performance.now() - voiceSessionStart > 4000) voiceRestartDelay = 350;
+            if (voiceOn) scheduleVoiceRestart();
+            else voiceUI();
+          };
+          return r;
+        }
+        btnVoice.addEventListener("click", function () {
+          wakeUI();
+          if (voiceOn) {
+            voiceOn = false;
+            clearTimeout(voiceRestartTimer); voiceRestartTimer = null;
+            if (recog && listening) { try { recog.stop(); } catch (err) {} }
+            voiceUI();
+            setStatus("语音已关闭");
+            return;
+          }
+          if (!recog) recog = buildRecog();
+          if (!recog) { setStatus("此浏览器不支持语音，请打字许愿"); return; }
+          voiceOn = true; voiceRestartDelay = 350;
+          voiceUI();
+          voiceStart();
+        });
+
+        /* ============================================================
+           四、鼠标 / 触摸：点击/连点扩散、指针扫过推开微粒、滚轮缩放。
+           拖拽不再旋转画面（上下左右翻转已删除）；光云的旋转是散开后
+           绕右上45°斜轴自动转，树形待机缓慢自转。
+           ============================================================ */
+        function pointerToLocal(ndcX, ndcY, strength) {
+          if (!camera3) return;
+          var v = new THREE.Vector3(ndcX, ndcY, 0.5).unproject(camera3);
+          var dir = v.sub(camera3.position).normalize();
+          if (Math.abs(dir.z) < 0.0001) return;
+          var dist = -camera3.position.z / dir.z;
+          var wx = camera3.position.x + dir.x * dist;
+          var wy = camera3.position.y + dir.y * dist;
+          /* 逆变换：撤缩放与枢轴旋转（斜轴姿态下点击点仍落在粒子本地坐标） */
+          tmpVec.set(wx / (groupScaleX * zoom), wy / zoom - CENTER_Y, 0);
+          if (pivot) {
+            tmpQuatSpin.copy(pivot.quaternion).invert();
+            tmpVec.applyQuaternion(tmpQuatSpin);
+          }
+          ptrLocal.x = tmpVec.x;
+          ptrLocal.y = tmpVec.y + CENTER_Y;
+          ptrLocal.z = tmpVec.z;
+          ptrStrength = strength;
+          ptrActiveUntil = performance.now() + 900;
+        }
+        /* 点击扩散：径向外推 + 绕点击点切向打旋，多次点击冲量叠加成一圈圈波；
+           目标坐标不变，弹簧随后把粒子聚合回当前形态（文字态回文字、树态回树） */
+        function burstAt(cx, cy, cz) {
+          noiseBoost = Math.min(1.25, noiseBoost + 0.45);
+          if (reduced) return;
+          var strength = (mode === "text" || mode === "digit") ? 4.4 : 3.4;
+          for (var i = 0; i < N; i++) {
+            var i3 = i * 3;
+            var qx = pos[i3] - cx, qy = pos[i3 + 1] - cy, qz = pos[i3 + 2] - cz;
+            var q2 = qx * qx + qy * qy + qz * qz;
+            if (q2 < 260) {
+              var qd = Math.max(Math.sqrt(q2), 0.3);
+              var fall = Math.exp(-q2 / 58) * strength * rand(0.7, 1.25);
+              vel[i3]     += (qx / qd) * fall + (-qy / qd) * fall * 0.95;
+              vel[i3 + 1] += (qy / qd) * fall + ( qx / qd) * fall * 0.95;
+              vel[i3 + 2] += (qz / qd) * fall * 0.55;
+            }
+          }
+        }
+        var pressing = false, pressMoved = 0, lastPX = 0, lastPY = 0, lastPT = 0, downT = 0;
+        var activePointerId = null;
+        canvas.addEventListener("pointerdown", function (e) {
+          if (pressing) return; /* 多指触摸不抢点击 */
+          activePointerId = e.pointerId;
+          pressing = true; pressMoved = 0; lastPX = e.clientX; lastPY = e.clientY;
+          lastPT = performance.now(); downT = lastPT;
+          lastInteract = lastPT;
+          pointerToLocal((e.clientX / window.innerWidth) * 2 - 1,
+                         -(e.clientY / window.innerHeight) * 2 + 1, 30);
+        });
+        canvas.addEventListener("pointermove", function (e) {
+          if (pressing && e.pointerId !== activePointerId) return;
+          var now = performance.now();
+          var dx = e.clientX - lastPX, dy = e.clientY - lastPY;
+          var dtm = Math.max(now - lastPT, 1);
+          var speed = Math.sqrt(dx * dx + dy * dy) / dtm * 1000; /* px/s */
+          /* 按住拖动只累计位移用于区分点击与拖动，不再旋转画面 */
+          if (pressing) pressMoved += Math.sqrt(dx * dx + dy * dy);
+          lastPX = e.clientX; lastPY = e.clientY; lastPT = now;
+          /* 指针扫过之处微粒被推开打旋，速度越快涟漪越强 */
+          pointerToLocal((e.clientX / window.innerWidth) * 2 - 1,
+                         -(e.clientY / window.innerHeight) * 2 + 1,
+                         20 + clamp(speed * 0.022, 0, 30));
+        });
+        window.addEventListener("pointerup", function (e) {
+          if (!pressing || e.pointerId !== activePointerId) return;
+          pressing = false; activePointerId = null;
+          if (pressMoved < 6 && performance.now() - downT < 450) {
+            /* 点击/轻触：只激起扩散旋转波纹，不切换散开/聚拢；
+               树、光云、数字、祝福文字（含圣诞节快乐/语音成字）都成立，
+               连点波纹叠加，停点后粒子聚合回当前形态 */
+            pointerToLocal((e.clientX / window.innerWidth) * 2 - 1,
+                           -(e.clientY / window.innerHeight) * 2 + 1, 30);
+            burstAt(ptrLocal.x, ptrLocal.y, ptrLocal.z);
+            lastInteract = performance.now();
+          }
+        });
+        canvas.addEventListener("wheel", function (e) {
+          e.preventDefault();
+          zoomTarget = clamp(zoomTarget * (e.deltaY < 0 ? 1.08 : 0.925), 0.62, 1.65);
+          lastInteract = performance.now();
+        }, { passive: false });
+        document.addEventListener("keydown", function (e) {
+          if (e.key === "Escape") { resetSeq(); gather(); }
+          else if (e.key === " " && document.activeElement.tagName !== "INPUT") { e.preventDefault(); resetSeq(); toggleScatter(1); }
+        });
+
+        /* ============================================================
+           五、手势（判定维度互斥，不会互相误识别）
+           · 张掌（四指全伸，拇指不计）= 散开成光云；散开后整团光云绕
+             右上45°斜轴自动逆时针旋转，不需要手移动控制旋转。
+           · 张掌推拉缩放：只在散开的光云状态、五指张开时生效——手掌
+             推近摄像头（画面里变大）=放大，拉远=缩小。数字是1–3根
+             手指，缩放是张掌+前后距离，维度完全不同；双指捏合已删，
+             比2只出数字2、绝不缩放。
+           · 握拳 = 聚回树形（斜轴旋转平滑停下、姿态回正）。
+           · 3→2→1+握拳 = 圣诞节快乐：3以中间三根（食+中+无名）
+             为主、无名指相对小指明显伸得开即算（拇+食+中亦可）、
+             2=食+中、1=食指伸出且中/无名没有伸出（拇指小指不否决，
+             防误触发靠2/3候选优先+稳定约0.35秒），
+             必须依次完成、整段约6秒内，每步多帧表决+稳定确认
+             （2/3约0.3秒、1约0.35秒）才算数，进度点●○○→●●○→●●●；
+             摄像头小窗左下五点实时显示每根手指判伸出/收拢；
+             过渡帧的短暂误判不重置序列，顺序错持续/超时/手离开才
+             重置并极简提示。单独比数字只显示数字，单独握拳只聚拢。
+           ============================================================ */
+        var camBox = document.getElementById("cam-box");
+        var camVideo = document.getElementById("cam-video");
+        var seqDotsEl = document.getElementById("seq-dots");
+        var fingerDotEls = document.querySelectorAll("#finger-dots .fd");
+        function updateFingerDots(fingers) {
+          for (var i = 0; i < fingerDotEls.length; i++) {
+            if (fingers && fingers[i]) fingerDotEls[i].classList.add("on");
+            else fingerDotEls[i].classList.remove("on");
+          }
+        }
+        var handsObj = null, camStream = null, camOn = false, sending = false;
+        var gestureHist = [], lastTrigger = 0;
+        var prevPalm = null, palmVel = 0;
+        var openSince = 0;
+        var statusHoldUntil = 0;
+        function showStatus(msg, holdMs) {
+          setStatus(msg);
+          statusHoldUntil = performance.now() + (holdMs || 0);
+        }
+        function setStatusSoft(msg) {
+          if (performance.now() >= statusHoldUntil) setStatus(msg);
+        }
+
+        function dist(a, b) { var dx = a.x - b.x, dy = a.y - b.y; return Math.sqrt(dx * dx + dy * dy); }
+        /* 每根手指三项指标（与手的大小/位置/旋转无关）：
+           r = 指尖到手腕距离 ÷ 第二关节到手腕距离（伸直约1.3、收拢<1）；
+           cos = 指根→第二关节 与 第二关节→指尖 的方向夹角余弦
+                 （伸直≈1、弯曲≤0、半伸居中）；
+           tipPalm = 指尖到掌心距离 ÷ 掌长（伸直约0.9–1.2、收拢<0.6）。
+           三项同时看，单项被投影/遮挡带偏也不会误判。 */
+        /* CLASSIFY-BEGIN（合成坐标自测直接抽取这一段验证） */
+        function fingerMetrics(lm, mcp, pip, tip, palmCenter, palmSize) {
+          var r = dist(lm[tip], lm[0]) / Math.max(dist(lm[pip], lm[0]), 0.0001);
+          var ax = lm[pip].x - lm[mcp].x, ay = lm[pip].y - lm[mcp].y;
+          var bx = lm[tip].x - lm[pip].x, by = lm[tip].y - lm[pip].y;
+          var cos = (ax * bx + ay * by) /
+            Math.max(Math.sqrt(ax * ax + ay * ay) * Math.sqrt(bx * bx + by * by), 0.000001);
+          var tipPalm = dist(lm[tip], palmCenter) / Math.max(palmSize, 0.0001);
+          return { r: r, cos: cos, tipPalm: tipPalm };
+        }
+
+        function classify(lm) {
+          var palmSize = Math.max(dist(lm[0], lm[9]), 0.0001);
+          var palmCenter = {
+            x: (lm[0].x + lm[5].x + lm[9].x + lm[13].x + lm[17].x) / 5,
+            y: (lm[0].y + lm[5].y + lm[9].y + lm[13].y + lm[17].y) / 5
+          };
+          var idx = fingerMetrics(lm, 5, 6, 8, palmCenter, palmSize);
+          var mid = fingerMetrics(lm, 9, 10, 12, palmCenter, palmSize);
+          var rng = fingerMetrics(lm, 13, 14, 16, palmCenter, palmSize);
+          var pky = fingerMetrics(lm, 17, 18, 20, palmCenter, palmSize);
+          /* 拇指明确伸出：指尖远离掌心与小指指根、且拇指本身伸直。
+             拇指压住收拢手指时指尖贴近掌心，不会误报。 */
+          var tax = lm[3].x - lm[2].x, tay = lm[3].y - lm[2].y;
+          var tbx = lm[4].x - lm[3].x, tby = lm[4].y - lm[3].y;
+          var thumbCos = (tax * tbx + tay * tby) /
+            Math.max(Math.sqrt(tax * tax + tay * tay) * Math.sqrt(tbx * tbx + tby * tby), 0.000001);
+          var thumbTipPalm = dist(lm[4], palmCenter) / palmSize;
+          var thumbTipPinky = dist(lm[4], lm[17]) / palmSize;
+          var thumbExt = thumbTipPalm > 0.88 && thumbTipPinky > 1.05 && thumbCos > 0.50;
+          /* 拇指状态点用宽松档：自然微张也亮点，但不参与1的否决 */
+          var thumbOut = thumbTipPalm > 0.72 && thumbTipPinky > 0.92 && thumbCos > 0.35;
+
+          function clearExt(f, tipMin) { return f.r > 1.22 && f.cos > 0.70 && f.tipPalm > tipMin; }
+          function looseExt(f, tipMin) { return f.r > 1.08 && f.cos > 0.38 && f.tipPalm > (tipMin || 0.84); }
+          function downLoose(f) { return !looseExt(f) && (f.r < 1.12 || f.cos < 0.40); }
+          /* 指尖到掌心阈值按手指长短分开：小指天生短，不能与中指同线 */
+          var idxClear = clearExt(idx, 0.95), midClear = clearExt(mid, 0.98),
+              rngClear = clearExt(rng, 0.90), pkyClear = clearExt(pky, 0.78);
+          var idxLoose = looseExt(idx, 0.90), midLoose = looseExt(mid, 0.90);
+
+          /* 伸展度分数 0–1：只用与手指长短无关的 r 与 cos 合成，
+             伸直≈0.9–1、半弯≈0.4–0.6、收拢≈0–0.25。
+             相对判定（无名 vs 小指、食指 vs 中/无名）都用它，
+             不被某根手指的绝对伸直阈值卡住。 */
+          function extScore(f) {
+            function c01(v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
+            return 0.55 * c01((f.r - 0.82) / 0.52) + 0.45 * c01((f.cos + 0.25) / 1.25);
+          }
+          var idxScore = extScore(idx), midScore = extScore(mid),
+              rngScore = extScore(rng), pkyScore = extScore(pky);
+          /* 每根手指“判为伸出”（小窗五点指示与数字判定共用同一口径）：
+             食/中/小适中档，食指微弯也算伸出；无名指天生伸不直，
+             半弯（分数>0.35）就算伸出，不用绝对伸直阈值卡它。 */
+          var idxOut = idxScore > 0.50 && idx.tipPalm > 0.70;
+          var midOut = midScore > 0.50 && mid.tipPalm > 0.72;
+          var rngOut = rngScore > 0.35 && rng.tipPalm > 0.68;
+          var pkyOut = pkyScore > 0.50 && pky.tipPalm > 0.62;
+          var fingers = [thumbOut, idxOut, midOut, rngOut, pkyOut];
+
+          /* 张掌：四指全部明确伸直才算（小指完全伸直且四指都开） */
+          if (idxClear && midClear && rngClear && pkyClear)
+            return { label: "open", fingers: fingers };
+          /* 3 主比法：中间三根（食+中+无名）。无名指不用绝对伸直，
+             只要明显比小指伸得开（分数高出0.11以上）即算3；
+             小指半抬、拇指自然状态都不否决。 */
+          if (idxOut && midOut && rngOut && rngScore > pkyScore + 0.11)
+            return { label: "digit", digit: 3, fingers: fingers };
+          /* 3 备选比法：拇+食+中，无名/小指收拢（不干扰中间三根，
+             上一行已优先处理） */
+          if (thumbExt && idxOut && midOut && !rngClear && !pkyClear &&
+              downLoose(rng) && downLoose(pky))
+            return { label: "digit", digit: 3, fingers: fingers };
+          /* 2：食+中伸出，无名/小指收拢（原判定正常，保持宽松度） */
+          if (idxLoose && midLoose && downLoose(rng) && downLoose(pky))
+            return { label: "digit", digit: 2, fingers: fingers };
+          /* 1 中间档：食指伸出（微弯也算），且中指、无名指没有伸出
+             （半弯/自然蜷曲都算没伸出，不要求指尖贴掌心）；
+             小指与拇指不参与否决（比1时拇指常搭在中指上或微张）。
+             防误触发靠候选优先级——上面2/3候选只要成立就绝不到这里，
+             中指还半伸着（分数≥0.48）的过渡帧也不判1——
+             再加稳定确认约0.35秒，而不是靠严阈值。 */
+          if (idxOut && midScore < 0.48 && rngScore < 0.52 &&
+              midScore < idxScore - 0.15 && rngScore < idxScore - 0.08)
+            return { label: "digit", digit: 1, fingers: fingers };
+          /* 握拳：食/中/无名明确收拢（半伸的放松手不算握拳） */
+          function fistCurl(f) { return f.r < 1.00 && f.cos < 0.20 && f.tipPalm < 0.90; }
+          if (fistCurl(idx) && fistCurl(mid) && fistCurl(rng) && downLoose(pky))
+            return { label: "fist", fingers: fingers };
+          return { label: "other", fingers: fingers };
+        }
+        /* CLASSIFY-END */
+
+        /* 倒数序列状态机：3→2→1→握拳，整段约6秒内完成才触发。
+           每步稳定约0.3秒（多帧表决）确认后进度点亮一格；
+           顺序错/超时/手离开重置并极简反馈（进度清零+一句提示）。 */
+        var seqStep = 0;          /* 0 待3，1 已记3待2，2 已记2待1，3 已记1待握拳 */
+        var seqDeadline = 0, seqFlashUntil = 0;
+        var wrongDigit = 0, wrongSince = 0; /* 顺序不对的稳定数字先宽限，持续才重置 */
+        var candDigit = 0, candSince = 0, candFrames = 0, candLastSeen = 0, stableDigit = 0;
+        var fistFrames = 0, fistSince = 0, otherSince = 0, handAbsentSince = 0;
+        function updateSeqUI() {
+          if (!seqDotsEl) return;
+          if (performance.now() < seqFlashUntil) {
+            seqDotsEl.textContent = "●●●";
+            seqDotsEl.classList.add("on"); seqDotsEl.classList.add("flash");
+            return;
+          }
+          seqDotsEl.classList.remove("flash");
+          if (seqStep > 0) {
+            var t = "";
+            for (var i = 0; i < 3; i++) t += i < seqStep ? "●" : "○";
+            seqDotsEl.textContent = t;
+            seqDotsEl.classList.add("on");
+          } else {
+            seqDotsEl.textContent = "○○○";
+            seqDotsEl.classList.remove("on");
+          }
+        }
+        function flashSeqDots() {
+          seqFlashUntil = performance.now() + 720;
+          updateSeqUI();
+          setTimeout(updateSeqUI, 760);
+        }
+        function resetSeq(msg) {
+          seqStep = 0; seqDeadline = 0; wrongDigit = 0; wrongSince = 0;
+          updateSeqUI();
+          if (msg) showStatus(msg, 1500);
+        }
+        function onStableDigit(d, now) {
+          showDigit(d);
+          /* 只有稳定确认的数字才推进序列；过渡帧的短暂误判到不了这里。
+             顺序不对的稳定数字也先宽限约0.9秒（见手势处理里的持续检查），
+             期间回到正确数字就不重置——换手势途中短暂读错不毁掉倒数。 */
+          if (d === 3) {
+            /* 比3永远（重新）开始倒数：中途回到3等于重来，不算错 */
+            wrongDigit = 0;
+            if (seqStep !== 1) { seqStep = 1; seqDeadline = now + 6000; updateSeqUI(); }
+            return;
+          }
+          var expected = seqStep === 1 ? 2 : seqStep === 2 ? 1 : 0;
+          var previous = seqStep === 2 ? 2 : seqStep === 3 ? 1 : 0;
+          if (expected && d === expected) {
+            wrongDigit = 0;
+            seqStep++; updateSeqUI();
+          } else if (seqStep === 0 || d === previous) {
+            wrongDigit = 0; /* 单独比2/1只显示数字；停在上一步不算错 */
+          } else {
+            wrongDigit = d; wrongSince = now;
+          }
+        }
+
+        /* 张掌推拉缩放：张掌稳定在光云状态后记录手掌大小基准与当前缩放，
+           之后按手掌大小比例连续缩放（死区+强平滑+限速防抖，上下限
+           0.62–1.65）。手离开/握拳/比数字即解除基准，缩放保持当前值
+           不跳变；下次张掌重新记录基准，同样不跳变。 */
+        var zoomArmed = false, palmBase = 0, zoomAnchor = 1;
+        var palmSizeSmooth = null, openCloudFrames = 0;
+        function disarmZoom() {
+          zoomArmed = false; openCloudFrames = 0; palmSizeSmooth = null;
+        }
+        function handZoom(lm) {
+          openCloudFrames++;
+          var palmSize = dist(lm[0], lm[9]) * 0.65 + dist(lm[5], lm[17]) * 0.35;
+          palmSizeSmooth = palmSizeSmooth === null ? palmSize
+            : lerp(palmSizeSmooth, palmSize, 0.28);
+          if (!zoomArmed) {
+            if (openCloudFrames >= 6) { /* 张掌停稳后才记基准，避免散开瞬间误记 */
+              zoomArmed = true;
+              palmBase = palmSizeSmooth;
+              zoomAnchor = zoomTarget;
+              setStatusSoft("张掌 · 前后推拉缩放");
+            } else setStatusSoft("张掌 · 光云自动旋转中");
+            return;
+          }
+          var ratio = clamp(palmSizeSmooth / Math.max(palmBase, 0.0001), 0.55, 1.8);
+          var lr = Math.log(ratio);
+          var eff = Math.abs(lr) < 0.045 ? 0 : (lr > 0 ? 1 : -1) * (Math.abs(lr) - 0.045); /* 软死区 */
+          var computed = clamp(zoomAnchor * Math.exp(eff * 1.25), 0.62, 1.65);
+          zoomTarget += clamp(computed - zoomTarget, -0.035, 0.035); /* 限速防跳变 */
+          lastInteract = performance.now();
+          setStatusSoft(Math.abs(eff) > 0.01
+            ? "推拉缩放 · " + Math.round(zoomTarget * 100) + "%"
+            : "张掌 · 前后推拉缩放");
+        }
+
+        function onHandResults(res) {
+          if (!camOn) return;
+          var now = performance.now();
+          var lm = res.multiHandLandmarks && res.multiHandLandmarks[0];
+          if (!lm) {
+            updateFingerDots(null);
+            gestureHist = []; prevPalm = null; openSince = 0;
+            disarmZoom(); /* 缩放保持当前值，不跳变 */
+            if (!handAbsentSince) handAbsentSince = now;
+            if (seqStep > 0 && now > seqDeadline) resetSeq("倒数超时 · 从3重新开始");
+            /* 短暂跟丢不收数字、不清倒数；离开够久才收起并重置 */
+            if (now - handAbsentSince > 450) {
+              candDigit = 0; fistFrames = 0;
+              if (digitShown) { clearDigitDisplay(); stableDigit = 0; }
+              setStatusSoft("把手伸到镜头前…");
+            }
+            if (now - handAbsentSince > 1200 && seqStep > 0) resetSeq("倒数重置 · 从3重新开始");
+            return;
+          }
+          handAbsentSince = 0;
+          /* 检测到手：记录出现时刻并隐藏其他 UI（迟滞在 updateGestureUI 里，
+             不再像以前那样把界面唤回来） */
+          if (now - handSeenAt > 600) handPresentSince = now;
+          handSeenAt = now;
+          updateGestureUI();
+          if (seqStep > 0 && now > seqDeadline) resetSeq("倒数超时 · 从3重新开始");
+          lastInteract = now;
+          var palm = { x: (lm[0].x + lm[5].x + lm[9].x + lm[13].x + lm[17].x) / 5,
+                       y: (lm[0].y + lm[5].y + lm[9].y + lm[13].y + lm[17].y) / 5 };
+          if (prevPalm) {
+            var pdx = clamp(palm.x - prevPalm.x, -0.06, 0.06);
+            var pdy = clamp(palm.y - prevPalm.y, -0.06, 0.06);
+            palmVel = lerp(palmVel, Math.sqrt(pdx * pdx + pdy * pdy) * 30, 0.35);
+          }
+          prevPalm = palm;
+          /* 手掌扫过之处微粒被轻轻推开（只是涟漪，不再控制旋转） */
+          pointerToLocal(1 - 2 * palm.x, 1 - 2 * palm.y, 17 + clamp(palmVel * 14, 0, 20));
+
+          var g = classify(lm);
+          updateFingerDots(g.fingers);
+
+          /* 手指数字：同一数字多帧表决+稳定确认才算数，粒子跟手切换；
+             2/3稳定约0.3秒，1约0.35秒——从张掌/比3/比2过渡时
+             食指先伸出，也不会闪出1。过渡的中间帧（other/模糊）短暂
+             出现不打断候选、不乱跳数字。比1/2/3期间绝不缩放、绝不
+             旋转——与张掌推拉判定互斥。 */
+          if (g.label === "digit") {
+            fistFrames = 0; otherSince = 0; openSince = 0; gestureHist = [];
+            disarmZoom();
+            if (candDigit !== g.digit) { candDigit = g.digit; candSince = now; candFrames = 1; }
+            else candFrames++;
+            candLastSeen = now;
+            var needMs = g.digit === 1 ? 350 : 300;
+            var needFrames = 4;
+            if (candFrames >= needFrames && now - candSince >= needMs && stableDigit !== g.digit) {
+              stableDigit = g.digit;
+              onStableDigit(g.digit, now);
+            }
+            /* 顺序不对的数字持续稳定约0.9秒才重置序列，短暂误判宽限掉 */
+            if (wrongDigit && stableDigit === wrongDigit && now - wrongSince > 900) {
+              resetSeq("顺序不对 · 先比3");
+            }
+            var guide = seqStep === 1 ? "再比2" : seqStep === 2 ? "再比1"
+              : seqStep === 3 ? "握拳触发" : (g.digit === 3 ? "再比2" : "先比3");
+            setStatusSoft("数字" + g.digit + " · " + guide);
+            return;
+          }
+          if (candDigit && now - candLastSeen > 400) candDigit = 0; /* 候选过期才清，短暂过渡/闪烁不清 */
+
+          /* 张掌：数字显示中张开停留片刻=散成光云；光云中张掌=推拉缩放；
+             树形张掌走下面的多帧表决散开。手移动不再旋转画面。 */
+          if (g.label === "open") {
+            fistFrames = 0; otherSince = 0;
+            if (!openSince) openSince = now;
+            if (digitShown && mode === "digit") {
+              if (now - openSince > 550) {
+                openSince = 0; stableDigit = 0; gestureHist = [];
+                resetSeq();
+                lastTrigger = now;
+                scatter(0.85 + clamp(palmVel, 0, 0.8));
+                showStatus("张掌 · 散开成光云", 900);
+              } else setStatusSoft("张掌 · 散开…");
+              return;
+            }
+            if (mode === "cloud") { handZoom(lm); return; }
+            disarmZoom();
+            if (mode === "text" || mode === "charge" || mode === "entering") {
+              setStatusSoft(mode === "text" ? "张掌 · 文字保持正面" : "张掌");
+              return;
+            }
+            /* mode === tree：落到多帧表决散开 */
+          } else { openSince = 0; disarmZoom(); }
+
+          /* 握拳：倒数3→2→1已完成时触发蓄力绽放出“圣诞节快乐”；
+             没数完就握拳=收起数字并重置；平时握拳=聚拢。须停稳约0.2秒，
+             避免1→握拳过渡帧误触发。 */
+          if (g.label === "fist") {
+            if (!fistFrames) fistSince = now;
+            fistFrames++;
+            otherSince = 0;
+            var fistStable = fistFrames >= 4 && now - fistSince >= 200;
+            if (seqStep === 3 && fistStable && now <= seqDeadline) {
+              fistFrames = 0; gestureHist = []; stableDigit = 0;
+              lastTrigger = now;
+              celebrate();
+              showStatus("圣诞节快乐", 2600);
+              return;
+            }
+            if (digitShown && fistStable) {
+              var wasCounting = seqStep > 0;
+              fistFrames = 0; gestureHist = []; stableDigit = 0;
+              clearDigitDisplay();
+              resetSeq(wasCounting ? "还没数完 · 从3重新开始" : null);
+              if (!wasCounting) showStatus("握拳 · 聚回圣诞树", 900);
+              return;
+            }
+            if (mode !== "cloud") setStatusSoft("握拳");
+            /* mode === cloud：落到多帧表决聚拢 */
+          } else fistFrames = 0;
+
+          /* 其他手势停留够久：数字消失回树/光云、倒数重置（短暂过渡不误收；
+             倒数进行中宽限更久，换手势途中的模糊帧不毁掉序列） */
+          if (digitShown && g.label === "other") {
+            if (!otherSince) otherSince = now;
+            else if (now - otherSince > (seqStep > 0 ? 1400 : 800)) {
+              var hadSeq = seqStep > 0;
+              clearDigitDisplay(); stableDigit = 0; otherSince = 0;
+              resetSeq(hadSeq ? "倒数重置 · 从3重新开始" : null);
+            }
+          } else otherSince = 0;
+
+          /* 张掌散开 / 握拳聚拢：多帧表决防抖（手移动与否都不再影响，
+             旋转已改为散开后斜轴自动转） */
+          var vote = (g.label === "open" || g.label === "fist") ? g.label : "other";
+          gestureHist.push(vote);
+          if (gestureHist.length > 7) gestureHist.shift();
+          var openN = 0, fistN = 0;
+          gestureHist.forEach(function (v) { if (v === "open") openN++; else if (v === "fist") fistN++; });
+          if (now - lastTrigger > 1100 && mode !== "text" && mode !== "charge" && mode !== "entering") {
+            if (openN >= 5 && (mode === "tree" || mode === "digit")) {
+              lastTrigger = now; gestureHist = []; stableDigit = 0;
+              resetSeq();
+              scatter(0.85 + clamp(palmVel, 0, 0.8)); /* 散开力度随手势幅度 */
+              showStatus("张掌 · 散开成光云", 900); return;
+            }
+            if (fistN >= 5 && mode === "cloud") {
+              lastTrigger = now; gestureHist = [];
+              gather(); showStatus("握拳 · 聚回圣诞树", 900); return;
+            }
+          }
+          if (g.label === "open") setStatusSoft("张掌 · 散开…");
+          else if (g.label === "fist" && mode === "cloud") setStatusSoft("握拳 · 聚拢…");
+          else if (g.label === "other" && !digitShown) setStatusSoft("手势识别中…");
+        }
+
+        function handLoop() {
+          if (!camOn) return;
+          if (handsObj && camVideo.readyState >= 2 && !sending) {
+            sending = true;
+            handsObj.send({ image: camVideo }).then(function () { sending = false; })
+              .catch(function () { sending = false; });
+          }
+          requestAnimationFrame(handLoop);
+        }
+        function startCamera() {
+          wakeUI();
+          if (typeof Hands === "undefined") { setStatus("手势组件加载中，稍后再试"); return; }
+          if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+            setStatus("此浏览器不支持摄像头，可点击/滚轮操作"); return;
+          }
+          setStatus("正在开启摄像头…");
+          navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 }, audio: false })
+            .then(function (stream) {
+              camStream = stream;
+              camVideo.srcObject = stream;
+              return camVideo.play();
+            })
+            .then(function () {
+              if (!handsObj) {
+                handsObj = new Hands({ locateFile: function (f) { return "https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/" + f; } });
+                handsObj.setOptions({ maxNumHands: 1, modelComplexity: 1, minDetectionConfidence: 0.6, minTrackingConfidence: 0.6 });
+                handsObj.onResults(onHandResults);
+              }
+              camOn = true;
+              camBox.classList.add("on");
+              setStatus("把手伸到镜头前…");
+              handLoop();
+            })
+            .catch(function () {
+              setStatus("摄像头未授权，可点击/滚轮操作");
+            });
+        }
+        function stopCamera() {
+          camOn = false;
+          handSeenAt = 0; handPresentSince = 0;
+          updateGestureUI(); /* 关摄像头立刻把 UI 还回来 */
+          if (camStream) { camStream.getTracks().forEach(function (t) { t.stop(); }); camStream = null; }
+          camVideo.srcObject = null;
+          camBox.classList.remove("on");
+          updateFingerDots(null);
+          gestureHist = []; prevPalm = null; openSince = 0;
+          candDigit = 0; stableDigit = 0; fistFrames = 0; disarmZoom(); resetSeq();
+          clearDigitDisplay();
+          setStatus("手势未开启");
+          wakeUI();
+        }
+        document.getElementById("btn-camera").addEventListener("click", startCamera);
+        document.getElementById("btn-cam-stop").addEventListener("click", stopCamera);
+
+        /* ============================================================
+           六、尺寸、渲染循环、帧率守护、入场编排
+           ============================================================ */
+        function applyScale() {
+          var h = window.innerHeight;
+          if (snowMat) snowMat.uniforms.uDpr.value = Math.max(curDpr, 1.3);
+          if (frontSnowMat) frontSnowMat.uniforms.uDpr.value = Math.max(curDpr, 1.3);
+          if (particleMat) particleMat.uniforms.uScale.value = (h * Math.max(curDpr, 1.3)) / 790;
+        }
+        function resize() {
+          if (!renderer) return;
+          var w = window.innerWidth, h = window.innerHeight;
+          renderer.setPixelRatio(curDpr);
+          renderer.setSize(w, h, false);
+          var aspect = w / h;
+          camera3.aspect = aspect;
+          camera3.position.z = aspect >= 1.2 ? 36 : Math.min(46, 36 + (1.2 - aspect) * 11);
+          camera3.updateProjectionMatrix();
+          groupScaleX = aspect >= 1 ? 1 : 0.80 + 0.20 * aspect;
+          applyScale();
+          var v = new THREE.Vector3(0, 27.3, 0).project(camera3);
+          merry.style.top = ((1 - (v.y + 1) / 2) * h) + "px";
+        }
+        window.addEventListener("resize", resize);
+
+        var lastNow = performance.now();
+        var frameMsEma = 16, framesSinceAdjust = 0;
+        function frame(now) {
+          requestAnimationFrame(frame);
+          var dt = clamp((now - lastNow) / 1000, 0.001, 0.25); /* 慢设备也保持实时，不拖长入场 */
+          lastNow = now;
+
+          /* 帧率守护：平滑升降分辨率，不跳变 */
+          frameMsEma = lerp(frameMsEma, dt * 1000, 0.04);
+          if (++framesSinceAdjust > 90) {
+            framesSinceAdjust = 0;
+            if (frameMsEma > 27 && curDpr > 1) { curDpr = Math.max(1, curDpr - 0.15); resize(); }
+            else if (frameMsEma < 12.5 && curDpr < maxDpr) { curDpr = Math.min(maxDpr, curDpr + 0.1); resize(); }
+          }
+
+          simStep(dt);
+
+          /* 状态量以指数趋近平滑过渡（不是匀速插值） */
+          var easeK = 1 - Math.exp(-dt * 2.6);
+          textAmt += (textAmtTarget - textAmt) * easeK;
+          driftAmt += (driftTarget - driftAmt) * (1 - Math.exp(-dt * 1.8));
+          sizeMul += (sizeMulTarget - sizeMul) * easeK;
+          reveal += ((mode === "entering" ? 0 : 1) - reveal) * (1 - Math.exp(-dt * 3.4));
+          treeAmt += ((mode === "tree" ? 1 : 0) - treeAmt) * (1 - Math.exp(-dt * 1.6));
+          starFlash *= Math.exp(-dt * 2.6);
+
+          /* 朝向：树形绕竖轴缓慢自转；张掌后先竖直散开成光云，散开基本
+             到位后转轴才平滑斜向右上角45°、整团光云绕斜轴自动逆时针
+             旋转（速度极轻微呼吸）——倾斜绝不与散开同步启动，树不会先
+             斜过来。聚回树形时斜轴较快平滑回正、转速落回待机，成树时
+             已竖直；数字/文字/蓄力时回正并弹簧收敛到正面，保证可读。
+             没有拖拽/手掌移动翻转。枢轴在光云中心，倾斜不甩偏画面。 */
+          if (!reduced) {
+            /* 散开到位判定：至少散开1.35秒，且抽样粒子到光云目标的平均
+               距离已收敛（<2.1）；2.6秒兜底放行，避免个别慢粒子拖住斜转 */
+            if (mode === "cloud" && !tiltReady) {
+              var scatterElapsed = now - scatterAt;
+              if (scatterElapsed > 2600) tiltReady = true;
+              else if (scatterElapsed > 1350) {
+                var distSum = 0, distN = 0;
+                for (var si = 0; si < N; si += 113) {
+                  var si3 = si * 3;
+                  var sdx = pos[si3] - cloudPos[si3];
+                  var sdy = pos[si3 + 1] - cloudPos[si3 + 1];
+                  var sdz = pos[si3 + 2] - cloudPos[si3 + 2];
+                  distSum += Math.sqrt(sdx * sdx + sdy * sdy + sdz * sdz);
+                  distN++;
+                }
+                if (distN && distSum / distN < 2.1) tiltReady = true;
+              }
+            }
+            if (mode === "text" || mode === "digit" || mode === "charge") {
+              var front = Math.round(spinAngle / (Math.PI * 2)) * Math.PI * 2;
+              spinVel += ((front - spinAngle) * 12 - spinVel * 6.5) * dt;
+            } else {
+              var targetSpeed = 0;
+              if (mode === "cloud") {
+                /* 散开中只保持待机慢转；斜轴到位多少，转速才跟上多少 */
+                targetSpeed = -(0.055 + 0.245 * tiltAmt) *
+                  (1 + 0.16 * tiltAmt * Math.sin(now * 0.00035));
+              } else if (mode === "tree" && now - lastInteract > 2600) targetSpeed = -0.055;
+              spinVel += (targetSpeed - spinVel) * (1 - Math.exp(-dt * 1.1));
+            }
+            spinAngle += spinVel * dt;
+            var tiltTarget = (mode === "cloud" && tiltReady) ? 1 : 0;
+            /* 斜过去放缓（优雅倾斜），回正加快（聚回成树前先竖直） */
+            var tiltRate = tiltTarget > tiltAmt ? 1.05 : 2.3;
+            tiltAmt += (tiltTarget - tiltAmt) * (1 - Math.exp(-dt * tiltRate));
+            if (Math.abs(tiltTarget - tiltAmt) < 0.001) tiltAmt = tiltTarget;
+          }
+
+          /* 缩放弹簧：带轻微过冲 */
+          zoomVel += ((zoomTarget - zoom) * 30 - zoomVel * 9.5) * dt;
+          zoom += zoomVel * dt;
+
+          if (group && pivot) {
+            /* 先绕自身轴转，再把转轴斜向右上角45°（tiltAmt 0→1 平滑倾斜） */
+            tmpQuatTilt.setFromAxisAngle(AXIS_Z, -Math.PI / 4 * tiltAmt);
+            tmpQuatSpin.setFromAxisAngle(AXIS_Y, spinAngle);
+            pivot.quaternion.copy(tmpQuatTilt).multiply(tmpQuatSpin);
+            /* 整树缓慢摇曳 + 呼吸，活的 */
+            group.rotation.z = reduced ? 0 : Math.sin(now * 0.00034) * 0.009 * treeAmt;
+            group.position.y = reduced ? 0 : Math.sin(now * 0.00048) * 0.13 * treeAmt;
+            var breathe = 1 + (reduced ? 0 : Math.sin(now * 0.0009) * 0.004 * treeAmt);
+            group.scale.set(groupScaleX * zoom * breathe, zoom * breathe, zoom);
+          }
+
+          var tSec = now / 1000;
+          if (particleMat) {
+            particleMat.uniforms.uTime.value = reduced ? tSec * 0.25 : tSec;
+            particleMat.uniforms.uReveal.value = reveal;
+            particleMat.uniforms.uTextAmt.value = textAmt;
+            particleMat.uniforms.uDrift.value = reduced ? 0 : driftAmt;
+            particleMat.uniforms.uSizeMul.value = sizeMul;
+          }
+          var wind = reduced ? 0 : Math.sin(now * 0.00011) * 2.4 + Math.sin(now * 0.000043 + 1.7) * 1.7;
+          if (snowMat) {
+            snowMat.uniforms.uTime.value = reduced ? tSec * 0.3 : tSec;
+            snowMat.uniforms.uWind.value = wind;
+          }
+          if (frontSnowMat) {
+            frontSnowMat.uniforms.uTime.value = reduced ? tSec * 0.3 : tSec;
+            frontSnowMat.uniforms.uWind.value = wind;
+          }
+          if (starSprite) {
+            var pulse = 0.88 + 0.12 * Math.sin(now * 0.0021);
+            starSprite.material.rotation = Math.sin(now * 0.00055) * 0.08;
+            starSprite.material.opacity = clamp(treeAmt * reveal * pulse * 0.92 + starFlash * 0.85, 0, 1);
+            var starS = 3.3 * (0.96 + 0.05 * Math.sin(now * 0.0021)) + starFlash * 1.9;
+            starSprite.scale.set(starS, starS, 1);
+            starSprite.position.y = 23.9 + Math.sin(now * 0.0015) * 0.07;
+          }
+          if (renderer) renderer.render(scene3, camera3);
+        }
+
+        function boot() {
+          if (typeof THREE === "undefined") { setStatus("三维组件加载失败，请刷新"); return; }
+          initThree();
+          requestAnimationFrame(frame);
+          if (reduced) {
+            mode = "tree"; reveal = 1;
+            snapTo(treePos);
+            merry.classList.add("on"); syncToggleLabel();
+          } else {
+            /* 入场：黑场满屏飘雪一瞬，微粒如被风卷着自下而上聚成树 */
+            setTimeout(function () {
+              mode = "tree"; syncToggleLabel();
+              setTargets(treePos, function (i) { return heights[i] * 0.42 + Math.random() * 0.20; });
+              setTimeout(function () { if (mode === "tree") merry.classList.add("on"); }, 1700);
+              setTimeout(function () { if (mode === "tree") flashStar(); }, 2200);
+            }, 260);
+          }
+        }
+        if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
+        else boot();
+      })();
+    </script>
+  </body>
+</html>
