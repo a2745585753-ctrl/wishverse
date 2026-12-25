@@ -25,15 +25,15 @@
         font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
         color: #f3ead6; overflow: hidden; overscroll-behavior: none;
       }
+      /* 舞台与画布用 inset:0 + 100% 精确贴合视口四边（含刘海两侧），
+         不用 vw/vh 以免与真实可见区差出偏移或顶部空条 */
       .stage {
         position: fixed; inset: 0; background: #000; overflow: hidden;
-        width: 100vw; height: 100vh;
-        width: 100dvw; height: 100dvh;
+        width: 100%; height: 100%;
       }
       #scene {
         position: absolute; inset: 0; display: block; touch-action: none; cursor: pointer;
-        width: 100vw; height: 100vh;
-        width: 100dvw; height: 100dvh;
+        width: 100%; height: 100%;
       }
       /* 页面级全屏（右上角按钮/F 键）：全屏元素与 backdrop 纯黑铺满，
          顶部不留黑条；系统刘海本身是硬件，网页消除不了，只能让
@@ -42,9 +42,11 @@
       html:fullscreen body, html:-webkit-full-screen body { background: #000; }
       ::backdrop { background: #000; }
 
-      /* 树上方小号 Merry Christmas */
+      /* 树上方小号 Merry Christmas。top 是标题下沿（translate -100%），
+         JS 按树顶投影定位并钳制下限：两行完整落在视口内、避开刘海；
+         这里的初值是 JS 就绪前的兜底，同样留足上边距不被裁 */
       .merry {
-        position: absolute; left: 50%; top: 12%; transform: translate(-50%, -100%);
+        position: absolute; left: 50%; top: calc(env(safe-area-inset-top, 0px) + 96px); transform: translate(-50%, -100%);
         z-index: 3; pointer-events: none; text-align: center; white-space: nowrap;
         font-family: Georgia, "Times New Roman", "Songti SC", serif;
         font-style: italic; font-weight: 500;
@@ -203,8 +205,8 @@
          UI 一起隐藏，静置时同样淡出，鼠标/触摸唤回。 */
       .btn-fullscreen {
         position: absolute; z-index: 6;
-        right: calc(16px + env(safe-area-inset-right, 0px));
-        top: calc(16px + env(safe-area-inset-top, 0px));
+        right: calc(18px + env(safe-area-inset-right, 0px));
+        top: calc(18px + env(safe-area-inset-top, 0px));
         width: 40px; height: 40px; min-height: 40px; padding: 0;
         appearance: none; border-radius: 999px; cursor: pointer;
         display: flex; align-items: center; justify-content: center;
@@ -220,6 +222,14 @@
       .btn-fullscreen.is-fullscreen .icon-enter { display: none; }
       .btn-fullscreen.is-fullscreen .icon-exit { display: block; }
       .btn-fullscreen[hidden] { display: none; }
+      /* 全屏时刘海屏浏览器未必上报 safe-area，顶部再兜底留 24px，
+         按钮和语音点不贴顶、不被菜单栏/刘海压住，完整可见可点 */
+      html:fullscreen .btn-fullscreen, html:-webkit-full-screen .btn-fullscreen {
+        top: calc(18px + max(env(safe-area-inset-top, 0px), 24px));
+      }
+      html:fullscreen .voice-dot, html:-webkit-full-screen .voice-dot {
+        top: calc(18px + max(env(safe-area-inset-top, 0px), 24px));
+      }
 
       @media (max-width: 720px) {
         .cam-wrap { width: 80px; right: calc(10px + env(safe-area-inset-right, 0px)); bottom: calc(10px + max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px))); }
@@ -236,7 +246,7 @@
         .controls button { padding: 6px 11px; font-size: 11.5px; min-height: 2rem; }
         .hint { left: calc(12px + env(safe-area-inset-left, 0px)); font-size: 10px; max-width: calc(100vw - 116px); bottom: calc(84px + max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px))); }
         .merry { font-size: clamp(16px, 4.6vw, 20px); }
-        .btn-fullscreen { right: calc(10px + env(safe-area-inset-right, 0px)); top: calc(10px + env(safe-area-inset-top, 0px)); width: 36px; height: 36px; min-height: 36px; }
+        .btn-fullscreen { right: calc(12px + env(safe-area-inset-right, 0px)); top: calc(12px + env(safe-area-inset-top, 0px)); width: 36px; height: 36px; min-height: 36px; }
       }
       @media (prefers-reduced-motion: reduce) {
         .merry, .controls, .cam-wrap, .hint, .voice-dot, .btn-fullscreen, .finger-dots .fd i { transition: none; }
@@ -1714,8 +1724,23 @@
           groupScaleX = aspect >= 1 ? 1 : 0.80 + 0.20 * aspect;
           applyScale();
           var v = new THREE.Vector3(0, 27.3, 0).project(camera3);
-          merry.style.top = ((1 - (v.y + 1) / 2) * h) + "px";
+          var merryTop = (1 - (v.y + 1) / 2) * h;
+          /* 标题下沿钳制：两行完整显示在视口内、留上边距、避开刘海。
+             矮窗口时树顶投影太靠上会把 Merry 顶出视口；全屏时标题居中
+             正对刘海，且刘海屏浏览器未必上报 safe-area，故全屏顶部
+             兜底按 32px 刘海高算。探针元素读 env(safe-area-inset-top) */
+          if (!safeProbe) {
+            safeProbe = document.createElement("div");
+            safeProbe.style.cssText = "position:absolute;visibility:hidden;pointer-events:none;padding-top:env(safe-area-inset-top,0px)";
+            document.body.appendChild(safeProbe);
+          }
+          var safeTop = parseFloat(getComputedStyle(safeProbe).paddingTop) || 0;
+          var isFs = !!(document.fullscreenElement || document.webkitFullscreenElement);
+          var topMargin = (isFs ? Math.max(safeTop, 32) : safeTop) + 16;
+          merryTop = Math.max(merryTop, merry.offsetHeight + topMargin);
+          merry.style.top = merryTop + "px";
         }
+        var safeProbe = null;
         window.addEventListener("resize", resize);
 
         var lastNow = performance.now();
